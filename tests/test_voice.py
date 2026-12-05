@@ -378,3 +378,10 @@ def test_live_agent_data_collection_is_mapped_and_parsed():
                            REQUEST, STARTED, "agent_star")
         assert refused.status == expected and status in refused.reasons
     assert voice._clock("14:05") == time(14, 5) and voice._clock("12 p.m.") == time(12) and voice._clock("9") is None
+
+
+def test_dial_reply_without_success_flag_is_ambiguous_and_unspoken_year_rolls_over():
+    with pytest.raises(VoiceAmbiguous):
+        client((200, {"conversation_id": "conv_1"})).start_call(REQUEST)
+    assert voice._day("January 5", REQUEST, True) == date(2027, 1, 5)
+    assert voice._day("January 5, 2026", REQUEST, False) == date(2026, 1, 5)

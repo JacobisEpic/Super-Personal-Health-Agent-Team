@@ -250,3 +250,17 @@ def test_real_calendar_moves_the_fictional_timeline_onto_upcoming_dates(tmp_path
         assert done["stage"] == "confirmed"
         saved = c.get(B + "/sources", headers=MAYA, params={"source_type": "mock_provider"}).json()[0]
         assert datetime.fromisoformat(saved["payload"]["appointment_at"]) == chosen
+
+
+def test_ingestion_cannot_impersonate_a_phone_confirmation_and_passed_times_are_not_offered(c, api):
+    task = prepared(c)
+    approve(c, task)
+    event = {"schema_version": 1, "profile_id": "raj", "source_type": "mock_provider", "source_name": "Phone call to scheduling desk",
+             "external_id": "fake", "event_type": "provider_confirmation", "occurred_at": "2026-04-14T12:00:30+00:00",
+             "payload": {"text": "Confirmed.", "task_id": task["id"], "plan_item_id": task["plan_item_id"],
+                         "appointment_at": "2026-04-17T09:00:00-04:00"}}
+    assert c.post("/v1/events", json=event).status_code == 422
+    api.finish({**APPROVED, "appointment_date": "2026-04-14", "appointment_time": "07:00"})
+    passed = tick(c)
+    assert (passed["stage"], passed["voice"]["reasons"]) == ("unable_to_confirm", ["offered_time_is_before_the_review_clock"])
+    assert not saved(c)
