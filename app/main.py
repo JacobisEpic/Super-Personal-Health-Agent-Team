@@ -63,7 +63,7 @@ def create_app(path=None, provider=None, demo=None, interval=None):
     origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]
     if origins:
         app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"],
-                           allow_headers=["Content-Type"])
+                           allow_headers=["Content-Type", "X-Acting-User"])
 
     def require_demo():
         if not demo:

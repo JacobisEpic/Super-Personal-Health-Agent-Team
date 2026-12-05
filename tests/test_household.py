@@ -161,3 +161,11 @@ def test_caregiver_first_person_report_is_not_patient_memory(c):
     reply = say(c, "ruth", "sarah", "I woke up coughing twice this week.", "caregiver-cough").json()
     assert not reply["extracted_memory_ids"] and reply["acting_user"] == "sarah"
     assert not c.get("/v1/profiles/ruth/memory?kind=episodic", headers=as_user("ruth")).json()[-1]["category"] == "symptom"
+
+
+def test_cors_preflight_allows_acting_user_header(tmp_path, monkeypatch):
+    monkeypatch.setenv("CORS_ORIGINS", "http://star.example")
+    with TestClient(create_app(tmp_path / "cors.db", MockModel(), demo=True)) as client:
+        res = client.options("/v1/household", headers={"Origin": "http://star.example", "Access-Control-Request-Method": "GET",
+                                                       "Access-Control-Request-Headers": "x-acting-user"})
+    assert res.status_code == 200 and "x-acting-user" in res.headers["access-control-allow-headers"].lower()
