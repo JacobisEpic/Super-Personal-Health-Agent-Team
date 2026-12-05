@@ -161,6 +161,10 @@ def apply_confirmation(db, source):
         audit(db, pid, task["id"], "RESOLVED", "agent", source["external_id"], {"scope": "appointment arrangement only"})
         db.execute("UPDATE tasks SET resolution_event_id=? WHERE profile_id=? AND id=?", (source["id"], pid, task["id"]))
         status_message(db, pid, task["id"], "CONFIRMED", payload["text"] + " I saved this appointment.", source["id"])
+        request = one(db, "SELECT slot_id FROM requests WHERE profile_id=? AND task_id=? AND status='submitted'", (pid, task["id"]))
+        if request:
+            db.execute("UPDATE requests SET status='confirmed',updated_at=? WHERE task_id=?", (now(db), task["id"]))
+            db.execute("UPDATE slots SET status='booked' WHERE id=?", (request["slot_id"],))
     add_memory(db, pid, source, "semantic", "appointment", f'appointment_{plan["id"]}', payload["text"],
                {"appointment_at": payload["appointment_at"]})
     db.execute("UPDATE plans SET resolution_event_id=? WHERE profile_id=? AND id=?", (source["id"], pid, plan["id"]))

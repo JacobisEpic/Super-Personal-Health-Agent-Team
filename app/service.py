@@ -317,8 +317,6 @@ class Service:
             if request:
                 appointment = request["starts_at"]
                 text = f'Simulated confirmation: {request["shared"]["provider"]} confirmed {request["shared"]["patient"]} for {label(appointment)}.'
-                db.execute("UPDATE requests SET status='confirmed',updated_at=? WHERE task_id=?", (when, tid))
-                db.execute("UPDATE slots SET status='booked' WHERE id=?", (request["slot_id"],))
             event = fixture(pid, body.client_action_id, "mock_provider", "Simulated scheduling desk", "provider_confirmation",
                             when, text, task_id=tid,
                             plan_item_id=task["plan_item_id"], appointment_at=appointment)
