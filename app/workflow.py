@@ -9,6 +9,7 @@ from .coordination import PCP, label, submit_request
 from .store import add_memory, encode, now, one, rows, scoped, uid
 
 VOICE_SOURCE = "Phone call to scheduling desk"
+CAREGIVER_SOURCE = "Caregiver conversation"
 
 
 class EvidenceError(ValueError):
@@ -31,7 +32,10 @@ def validate_candidate(candidate, context):
     for ref in candidate.evidence:
         fact = None
         if ref.role == "patient_report" or (ref.role == "possible_context" and sources[ref.id]["type"] != "environment"):
-            categories = {"symptom"} if ref.role == "patient_report" else {"clinical_fact", "clinical_encounter", "routine"}
+            # A report is the patient's own symptom, or an observation an authorized caregiver made in conversation.
+            caregiver = sources[ref.id]["name"].startswith(CAREGIVER_SOURCE)
+            categories = ({"symptom", "observation"} if caregiver else {"symptom"}) if ref.role == "patient_report" else \
+                {"clinical_fact", "clinical_encounter", "routine"}
             matches = [f for f in context["facts"] if f["source_id"] == ref.id and f["category"] in categories
                        and (not ref.memory_id or ref.memory_id == f["id"])]
             if len(matches) != 1 or (ref.role == "patient_report" and sources[ref.id]["type"] != "patient"):
@@ -97,7 +101,7 @@ def evidence_current(db, pid, evidence):
     for ref in evidence:
         if ref["role"] == "patient_report":
             if not one(db, """SELECT id FROM memory WHERE profile_id=? AND source_id=? AND status='active'
-                       AND category='symptom' AND (? IS NULL OR id=?)""",
+                       AND category IN ('symptom','observation') AND (? IS NULL OR id=?)""",
                        (pid, ref["id"], ref.get("memory_id"), ref.get("memory_id"))):
                 return False
     return True

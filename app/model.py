@@ -113,12 +113,15 @@ class MockModel:
                 candidates.append(dict(kind="care_gap", action_type="arrange_followup", plan_item_id=plan["id"],
                                        evidence=[{"id": plan["source_id"], "role": "clinician_instruction"}]))
                 continue
-            report = next((f for f in context["facts"] if f["category"] == "symptom" and
-                           matches_trigger(plan["trigger_conditions"], f["content"])), None)
-            if not report:
+            # The patient's own symptom reports, and observations an authorized caregiver made in conversation.
+            reports = [f for f in context["facts"] if matches_trigger(plan["trigger_conditions"], f["content"]) and (
+                f["category"] == "symptom" or (f["category"] == "observation" and
+                                               context["sources"][f["source_id"]]["name"].startswith("Caregiver conversation")))]
+            if not reports:
                 continue
-            evidence = [{"id": plan["source_id"], "role": "clinician_instruction"},
-                        {"id": report["source_id"], "memory_id": report["id"], "role": "patient_report"}]
+            report = reports[0]
+            evidence = [{"id": plan["source_id"], "role": "clinician_instruction"}] + [
+                {"id": f["source_id"], "memory_id": f["id"], "role": "patient_report"} for f in reports[:6]]
             # Pair a current exposure observation with a documented matching exposure.
             for sid, env in context["sources"].items():
                 if env["type"] != "environment":
