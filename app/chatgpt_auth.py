@@ -224,6 +224,9 @@ class CredentialStore:
             self.save(record)
             raise ChatGPTAuthError("reauth_required", f"Refresh rejected ({code or status}); sign in again")
         if code == "invalid_client":
+            for key in ("client_id", "access_token", "refresh_token", "expires_at"):
+                record.pop(key, None)
+            self.save(record)  # next login registers a new client
             raise ChatGPTAuthError("invalid_client", "OAuth client rejected; sign in again to re-register")
         raise ChatGPTAuthError("refresh_unavailable", f"Token refresh failed (HTTP {status})")
 
