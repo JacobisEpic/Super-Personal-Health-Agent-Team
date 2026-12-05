@@ -1,0 +1,4 @@
+person_id,fhir_patient_id,given_name,family_name,full_name,date_of_birth,age_as_of_2026_12_05,household_role,birthplace,data_classification
+person-001,patient-maya-sebastien,Maya,Sebastien,Maya Sebastien,1981-03-12,45,account_holder,,synthetic-fictional
+person-002,patient-grace-sebastien,Grace,Sebastien,Grace Sebastien,1946-11-02,80,care_recipient_grandmother,"St. Thomas, U.S. Virgin Islands",synthetic-fictional
+person-003,patient-leo-sebastien,Leo,Sebastien,Leo Sebastien,2018-05-09,8,dependent_child,,synthetic-fictional
