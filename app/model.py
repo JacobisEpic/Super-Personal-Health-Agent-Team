@@ -172,3 +172,86 @@ class LiveModel:
 
     def review(self, context):
         return self.call(ReviewOutput, REVIEW_PROMPT, context)
+
+
+class ChatGPTModel(LiveModel):
+    """Live inference billed to the signed-in user's ChatGPT plan: streaming Responses API with an OAuth access
+    token (Sign in with ChatGPT). Failures raise ModelFailure; there is no fallback to scripted output."""
+    mode = "chatgpt"
+    url = "https://api.openai.com/v1/responses"
+
+    def __init__(self, store=None):
+        from .chatgpt_auth import CredentialStore
+        self.store = store or CredentialStore()
+        self.model = os.getenv("LLM_MODEL")
+        self.timeout = max(1, min(float(os.getenv("LLM_TIMEOUT") or "60"), 180))
+        self.last_error, self.last_latency_ms = None, None
+        status = self.store.status()
+        self.configured = bool(self.model and status["signed_in"] and status["plan_usage"])
+
+    def fail(self, code, detail=""):
+        self.last_error = code
+        logging.getLogger(__name__).warning("ChatGPT plan request failed (%s) %s", code, detail)
+        raise ModelFailure(f"chatgpt_{code}")
+
+    def call(self, schema, prompt, data):
+        from time import monotonic
+        from .chatgpt_auth import ChatGPTAuthError
+        if not self.model:
+            self.fail("configuration_missing", "set LLM_MODEL to a slug from scripts.chatgpt_login models")
+        try:
+            token = self.store.access_token()
+        except ChatGPTAuthError as exc:
+            self.fail(exc.code)
+        body = {"model": self.model, "instructions": COMMON + "\n" + prompt,
+                "input": [{"role": "user", "content": json.dumps(data)}],
+                "text": {"format": {"type": "json_schema", "name": schema.__name__,
+                                    "schema": schema.model_json_schema(), "strict": False}},
+                "store": False, "stream": True}
+        req = Request(self.url, data=json.dumps(body).encode(),
+                      headers={"Content-Type": "application/json", "Accept": "text/event-stream"})
+        req.add_unredirected_header("Authorization", f"Bearer {token}")
+        started, text, completed = monotonic(), [], False
+        try:
+            with urlopen(req, timeout=self.timeout) as res:
+                for raw in res:
+                    if monotonic() - started > self.timeout:
+                        self.fail("timeout")
+                    line = raw.decode("utf-8").strip()
+                    if not line.startswith("data:") or line == "data: [DONE]":
+                        continue
+                    event = json.loads(line[5:])
+                    kind = event.get("type")
+                    if kind == "response.output_text.delta":
+                        text.append(event.get("delta", ""))
+                    elif kind == "response.completed":
+                        completed = True
+                        break
+                    elif kind in ("response.failed", "response.incomplete", "error"):
+                        err = (event.get("response") or {}).get("error") or event.get("error") or event
+                        self.fail((err.get("code") if isinstance(err, dict) else None) or kind.replace("response.", ""))
+        except HTTPError as exc:
+            raw = exc.read(20_000)
+            try:
+                parsed = json.loads(raw)
+            except ValueError:
+                parsed = {}
+            err = parsed.get("error") if isinstance(parsed, dict) else None
+            code = err.get("code") if isinstance(err, dict) else None
+            rid = exc.headers.get("x-request-id") if exc.headers else None
+            self.fail(code or {401: "unauthorized", 403: "forbidden", 429: "usage_limit", 503: "unavailable"}.get(
+                exc.code, f"http_{exc.code}"), f"HTTP {exc.code} request {rid}")
+        except (TimeoutError, OSError, URLError, HTTPTransportError) as exc:
+            self.fail("timeout" if "timed out" in str(exc) or isinstance(exc, TimeoutError) else "unavailable",
+                      type(exc).__name__)
+        except (ValueError, UnicodeDecodeError) as exc:
+            self.fail("invalid_stream", type(exc).__name__)
+        self.last_latency_ms = round((monotonic() - started) * 1000)
+        if not completed:
+            self.fail("stream_incomplete")
+        try:
+            result = schema.model_validate_json("".join(text))
+        except ValueError:
+            self.fail("invalid_output")
+        self.last_error = None
+        return result
