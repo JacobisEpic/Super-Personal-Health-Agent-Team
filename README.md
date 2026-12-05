@@ -23,19 +23,12 @@ The first launch seeds two fictional households in an ignored SQLite file.
 The default mode runs offline with a prominently labeled scripted model.
 Use one server process and the same working directory across restarts.
 
-## Three-minute demo
+## One-minute caregiver demo
 
-Primary demo: act as Emily, select Grace and follow [DEMO.md](DEMO.md). Live phone call: [VOICE_DEMO_RUNBOOK.md](VOICE_DEMO_RUNBOOK.md).
-A reset replays two weeks of Emily's earlier conversations about Grace into memory, each with its own source, next to
-Grace's records and Dr. Rivera's plan. The morning review links them and posts a proactive message to Emily.
-Emily can approve one exact time, or let STAR arrange any weekday morning before the plan's deadline, avoiding the
-Thursdays she said she cannot do. A time outside those limits is never saved without her approval.
-
-Asthma fallback: act as and select Sarah, choose **Use demo message**, then **Send**.
-Reload to see the stored report, follow **Presenter tools**, and select **Advance to next morning**.
-Inspect the insight's source records, approve the simulated request, and simulate provider confirmation.
-Switch **Demo identity** to Daniel to inspect a separate profile; Sarah's account cannot open Daniel's record.
-Select **Main dataset** and **Reset all fictional profiles** to repeat.
+Run `uv run --locked --env-file .env python -m scripts.caregiver_demo` with the existing STAR ChatGPT sign-in.
+The launcher prepares the live recommendation and opens the same care application with its persistent presentation database.
+Open [Emily’s conversation about Grace](http://127.0.0.1:18420/?actor=emily&patient=grace).
+Follow the [one-minute runbook](DEMO.md) for the conversation and the [voice runbook](VOICE_DEMO_RUNBOOK.md) for phone execution.
 
 ### Household permissions
 

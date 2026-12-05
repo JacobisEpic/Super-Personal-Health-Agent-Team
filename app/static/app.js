@@ -92,6 +92,7 @@ function clearPatient() {
   state.data = {};
   state.signatures = {};
   state.draft = null;
+  state.openingConversation = true;
   closeSheets();
   el("thread").replaceChildren();
   el("secondary").replaceChildren();
@@ -189,7 +190,8 @@ function go(view, focus = true) {
     render();
     if (view === "records") refresh();
   }
-  el("scroll").scrollTop = 0;
+  if (view === "conversation") positionConversation();
+  else el("scroll").scrollTop = 0;
   if (focus) el("title").focus({preventScroll: true});
 }
 document.querySelectorAll("[data-view]").forEach(b => { b.onclick = () => go(b.dataset.view); });
@@ -229,7 +231,9 @@ async function loadActor(id, requestedPatient) {
     saved("actor", id);
     const allowed = view.profiles.filter(m => m.access === "allowed");
     const previous = saved("patient." + id);
-    const next = allowed.find(m => m.id === requestedPatient) || allowed.find(m => m.id === (previous || id));
+    const next = allowed.find(m => m.id === requestedPatient) || allowed.find(m => m.id === previous)
+      || allowed.find(m => m.relationship === "authorized_caregiver" && m.permissions.includes("act"))
+      || allowed.find(m => m.id === id);
     if (next) selectMember(next);
     else { syncInputs(); showFamily(); }
   } catch {
@@ -242,7 +246,7 @@ function evidence(insight) {
   const extra = [];
   for (const ref of insight.evidence) {
     const row = node("div", undefined, "row");
-    const role = {clinician_instruction: "Clinician instruction", patient_report: "Patient report", possible_context: "Possible context"}[ref.role] || "Source";
+    const role = {clinician_instruction: "Clinician instruction", patient_report: ref.source_name.startsWith("Caregiver conversation") ? "Caregiver observation" : "Patient report", possible_context: "Possible context"}[ref.role] || "Source";
     row.append(meta(role + " · " + dateLabel(ref.occurred_at)), node("blockquote", ref.excerpt), sourceLink(ref.id, ref.source_name));
     if (ref.role === "possible_context") extra.push(row);
     else list.append(row);
@@ -270,14 +274,15 @@ function authorizedContext(a) {
   });
 }
 function reviewTask(task, insight) {
-  const approval = button("Record request locally", () => transition(task, "approve"), "primary");
+  const canCall = state.health?.voice_enabled && task.requires_slot;
+  const approval = button("Record request locally", () => transition(task, "approve"), canCall ? "text" : "primary");
   approval.dataset.mutation = "approve";
   const cancel = button("Cancel", () => el("sheet").close());
   const choices = [approval, cancel];
-  if (state.health?.voice_enabled && task.requires_slot) {
-    const call = button("Approve and call the office", () => transition(task, "approve", "voice"));
+  if (canCall) {
+    const call = button("Approve and call the office", () => transition(task, "approve", "voice"), "primary");
     call.dataset.mutation = "approve";
-    choices.splice(1, 0, call);
+    choices.unshift(call);
   }
   const bounded = task.authorized?.constraints;
   showSheet("review", "Review appointment request",
@@ -411,6 +416,7 @@ function renderUpdate(task, insight, confirmation, message) {
   } else if (!task || !insight?.evidence_current || !task.evidence_current || task.state !== "PROPOSED") {
     row.append(p("This follow-up needs a fresh review before a request can be approved."));
   } else {
+    row.dataset.followup = task.id;
     row.append(node("h3", stages[task.stage] || insight.title), p(insight.summary));
     const links = actions();
     const needsChoice = task.requires_slot && task.request_status !== "prepared";
@@ -503,7 +509,17 @@ function renderThread() {
   const scroll = el("scroll");
   const atEnd = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 75;
   el("thread").replaceChildren(...nodes);
-  if (atEnd && state.view === "conversation") scroll.scrollTop = scroll.scrollHeight;
+  if (state.view === "conversation" && state.openingConversation && messages && tasks && insights) {
+    state.openingConversation = false;
+    positionConversation();
+  } else if (atEnd && state.view === "conversation") {
+    scroll.scrollTop = scroll.scrollHeight;
+  }
+}
+function positionConversation() {
+  const updates = el("thread").querySelectorAll("[data-followup]");
+  if (updates.length) updates[updates.length - 1].scrollIntoView({block: "start"});
+  else el("scroll").scrollTop = el("scroll").scrollHeight;
 }
 function renderSecondary() {
   const view = state.view;
@@ -607,12 +623,22 @@ async function mutate(job, progress) {
     syncInputs();
   }
 }
-function send(text, id) {
-  return mutate(async () => {
-    await api(profilePath("chat"), {message: text, client_message_id: id});
+async function send(text, id) {
+  const generation = state.generation;
+  let prepared;
+  await mutate(async () => {
+    const turn = await api(profilePath("chat"), {message: text, client_message_id: id});
+    if (generation !== state.generation) return;
+    if (turn.coordination?.prepared) prepared = turn.coordination.task_id;
     if (state.draft?.id === id) { state.draft = null; fill(""); }
     el("scroll").scrollTop = el("scroll").scrollHeight;
   }, "Waiting for STAR…");
+  if (!prepared || generation !== state.generation || !mayAct() || state.sheet || state.view !== "conversation") return;
+  const task = state.data.tasks?.find(t => t.id === prepared);
+  const insight = state.data.insights?.find(i => i.task_id === prepared);
+  if (task?.state === "PROPOSED" && task.request_status === "prepared" && task.evidence_current && insight?.evidence_current) {
+    reviewTask(task, insight);
+  }
 }
 el("message").oninput = () => {
   const input = el("message");

@@ -170,5 +170,15 @@ class ReviewOutput(Model):
     candidates: list[Proposal] = Field(max_length=5)
 
 
+class FollowupSelection(Model):
+    plan_item_id: Id
+    citation_numbers: list[Annotated[int, Field(ge=1)]] = Field(max_length=9)
+    recommendation: str = Field(min_length=1, max_length=900)
+
+
+class ReviewSelections(Model):
+    candidates: list[FollowupSelection] = Field(max_length=5)
+
+
 class GroundingCheck(Model):
     supported: bool

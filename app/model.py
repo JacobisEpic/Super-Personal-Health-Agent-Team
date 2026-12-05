@@ -9,7 +9,7 @@ from urllib.request import Request, urlopen
 
 from .context import matches_trigger
 from .coordination import READ_TOOLS
-from .domain import ChatOutput, GroundingCheck, ReviewOutput
+from .domain import ChatOutput, GroundingCheck, Proposal, Reference, ReviewOutput, ReviewSelections
 
 
 class ModelFailure(Exception):
@@ -47,9 +47,10 @@ REVIEW_PROMPT = """Review this patient's active care plans and dated observation
 Look across conversations for the specific change or pattern the clinician asked the caregiver to report.
 Use the meaning of the reports together, including comparisons to earlier functioning. Distinguish an increase
 from a stable symptom, an improvement, a hypothetical, a withdrawal or an unrelated observation.
-Use clinician_instruction for the plan source and patient_report for each distinct relevant caregiver observation
-or patient symptom, with its exact memory_id. For clinician_instruction cite the source id and leave memory_id null.
-Several memories can share a source. Use possible_context sparingly.
+Select the plan_item_id and use citation_numbers to select relevant numbered reports. Each number refers to
+one dated excerpt. The runtime attaches the plan source automatically. Select additional contextual evidence
+only when it directly helps explain the need. Scheduling preferences and caregiver burden do not establish
+increasing difficulty for the patient.
 For an unconditional instruction no report is required. Skip closed or already arranged follow-ups.
 For a new or materially changed need, write recommendation as a short natural conversation opener addressed to
 the caregiver or patient. Explain what was reported, who instructed what, and offer help arranging follow-up.
@@ -209,7 +210,49 @@ class LiveModel:
         return self.call(ChatOutput, CHAT_PROMPT, {"message": message, "context": context})
 
     def review(self, context):
-        return self.call(ReviewOutput, REVIEW_PROMPT, context)
+        # One selectable number represents one exact source, memory and role.
+        # The model chooses evidence without reconstructing database relationships.
+        plans = {p["id"]: p for p in context["plans"] if not p["resolution_event_id"]}
+        if not plans:
+            return ReviewOutput(candidates=[])
+        catalog, references = [], []
+
+        def add(source_id, role, excerpt, memory_id=None):
+            source = context["sources"][source_id]
+            references.append(Reference(id=source_id, role=role, memory_id=memory_id))
+            catalog.append({"number": len(references), "role": role, "author": source["name"],
+                            "time": source["time"], "excerpt": excerpt})
+
+        for fact in context["facts"]:
+            source = context["sources"][fact["source_id"]]
+            category = fact["category"]
+            if source["type"] == "patient" and (category == "symptom" or (
+                    category == "observation" and source["name"].startswith("Caregiver conversation"))):
+                role = "patient_report"
+            elif category in {"clinical_fact", "clinical_encounter", "routine"}:
+                role = "possible_context"
+            else:
+                continue
+            add(fact["source_id"], role, fact["source_excerpt"], fact["id"])
+        for sid, source in context["sources"].items():
+            if source["type"] == "environment":
+                add(sid, "possible_context", source["text"])
+
+        selections = self.call(ReviewSelections, REVIEW_PROMPT, {
+            "patient": context["patient"], "as_of": context["as_of"], "tasks": context["tasks"],
+            "plans": [{**p, "record": context["sources"][p["source_id"]]} for p in plans.values()],
+            "citations": catalog,
+        })
+        candidates = []
+        for selection in selections.candidates:
+            plan = plans.get(selection.plan_item_id)
+            if not plan or any(n > len(references) for n in selection.citation_numbers):
+                raise ModelFailure("live_review_reference_outside_context")
+            evidence = [Reference(id=plan["source_id"], role="clinician_instruction")]
+            evidence.extend(references[n - 1] for n in selection.citation_numbers)
+            candidates.append(Proposal(kind="care_gap", action_type="arrange_followup", plan_item_id=plan["id"],
+                                       evidence=evidence, recommendation=selection.recommendation))
+        return ReviewOutput(candidates=candidates)
 
     def supports_followup(self, plan, evidence, recommendation):
         return self.call(GroundingCheck, GROUNDING_PROMPT, {
