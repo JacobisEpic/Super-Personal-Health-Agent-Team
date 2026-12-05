@@ -182,7 +182,7 @@ def test_clock_advance_reports_only_accessible_profiles(c):
     assert c.get("/v1/profiles/sarah/tasks", headers=as_user("sarah")).json()
 
 
-@pytest.mark.parametrize("text", ["I went running with Daniel this morning.", "Emma and I baked bread on Sunday."])
+@pytest.mark.parametrize("text", ["I went running with Daniel this morning.", "I read a book with Daniel last night.", "Emma and I baked bread on Sunday."])
 def test_passing_mentions_are_not_refused(c, text):
     reply = say(c, "sarah", "sarah", text, "mention-" + str(len(text)))
     assert reply.json()["extraction_status"] != "access_refused"
