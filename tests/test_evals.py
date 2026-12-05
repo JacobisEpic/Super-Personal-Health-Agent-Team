@@ -33,7 +33,7 @@ def test_scripted_run_records_metadata_and_labels_mode(tmp_path):
     code = run.main(["--only", "clinical_grounding,proactive_recommendation,duplicate_appointment_prevention", "--out", str(tmp_path)])
     report, = tmp_path.glob("*-mock.md")
     results = [json.loads(line) for line in next(tmp_path.glob("*-mock.jsonl")).read_text().splitlines()]
-    assert code in (0, 1) and len(results) == 16
+    assert code in (0, 1) and len(results) == 17
     assert "SCRIPTED (MockModel heuristics" in report.read_text() and "not clinical validation" in report.read_text()
     for r in results:
         assert r["provider"] == "mock" and r["prompt_version"] == run.PROMPT_VERSION and r["latency_ms"] >= 0
@@ -77,7 +77,7 @@ class DownModel(run.models.MockModel):
 
 
 def test_failed_review_is_a_failure_not_a_correct_negative(tmp_path):
-    negative, positive, workflow = (next(c for c in cases() if c["id"] == i) for i in ("pro-no-symptom", "pro-raj-due", "appr-stale-revision"))
+    negative, positive, workflow = (next(c for c in cases() if c["id"] == i) for i in ("pro-no-symptom", "pro-grace-due", "appr-stale-revision"))
     results = [{**run.run_case(c, DownModel()), "expected_proposal": c["expect"].get("proposal")} for c in (negative, positive)]
     assert not any(r["passed"] for r in results)
     assert all("unexpected_error" in r["failure_categories"] for r in results)

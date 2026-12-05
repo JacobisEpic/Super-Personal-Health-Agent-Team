@@ -80,3 +80,29 @@ def test_empty_env_vars_use_defaults(tmp_path, monkeypatch):
         health = c.get("/health").json()
         assert health["llm_mode"] == "mock" and health["demo_mode"] is True
 
+
+
+def test_live_review_resolves_numbered_reports_to_their_exact_memories(tmp_path, monkeypatch, live):
+    from app.context import retrieve
+    from app.domain import ReviewSelections
+    from app.store import connect
+    from app.workflow import validate_candidate
+
+    with TestClient(create_app(tmp_path / "grace.db", live, demo=True)) as client:
+        with connect(client.app.state.service.path) as db:
+            context = retrieve(db, "grace")
+        report = next(f for f in context["facts"] if f["category"] == "observation")
+        plan = context["plans"][0]
+
+        def select(schema, prompt, data):
+            assert schema is ReviewSelections
+            item, = [r for r in data["citations"] if r["excerpt"] == report["source_excerpt"]]
+            assert item["role"] == "patient_report" and item["author"].startswith("Caregiver conversation")
+            return schema(candidates=[{"plan_item_id": plan["id"], "citation_numbers": [item["number"]],
+                                       "recommendation": "Would you like help arranging the follow-up?"}])
+
+        monkeypatch.setattr(live, "call", select)
+        candidate, = live.review(context).candidates
+        _, evidence = validate_candidate(candidate, context, verify=lambda *_: True)
+        assert [e["id"] for e in evidence] == [plan["source_id"], report["source_id"]]
+        assert evidence[1]["memory_id"] == report["id"]

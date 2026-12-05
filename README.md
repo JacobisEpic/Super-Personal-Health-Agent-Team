@@ -1,7 +1,12 @@
 # STAR
 
-STAR connects a fictional patient's clinical records, reported symptoms and routines to a documented care plan.
-A background review can propose a follow-up, show its evidence and track an approved simulated request through appointment confirmation.
+STAR is a care companion for family caregivers. It remembers what a caregiver tells it over time, connects those
+observations to the clinician's documented plan, and proposes a follow-up with its evidence.
+With the caregiver's approval it arranges the appointment inside limits they set, by a simulated scheduling desk or
+by a real phone call to a consenting demo office, and records the appointment only after checking the outcome itself.
+
+The canonical demo is fictional: Emily Sebasten cares for her mother Grace Sebasten (78, Alzheimer's disease, living
+at home), whose clinician is Dr. Elena Rivera. All data is synthetic.
 
 ## Run locally
 
@@ -18,13 +23,12 @@ The first launch seeds two fictional households in an ignored SQLite file.
 The default mode runs offline with a prominently labeled scripted model.
 Use one server process and the same working directory across restarts.
 
-## Three-minute demo
+## One-minute caregiver demo
 
-Primary demo: act as Maya, select Raj and follow [DEMO.md](DEMO.md). Asthma fallback: act as and select Sarah, choose **Use demo message**, then **Send**.
-Reload to see the stored report, follow **Presenter tools**, and select **Advance to next morning**.
-Inspect the insight's source records, approve the simulated request, and simulate provider confirmation.
-Switch **Demo identity** to Daniel to inspect a separate profile; Sarah's account cannot open Daniel's record.
-Select **Main dataset** and **Reset all fictional profiles** to repeat.
+Run `uv run --locked --env-file .env python -m scripts.caregiver_demo` with the existing STAR ChatGPT sign-in.
+The launcher prepares the live recommendation and opens the same care application with its persistent presentation database.
+Open [Emily’s conversation about Grace](http://127.0.0.1:18420/?actor=emily&patient=grace).
+Follow the [one-minute runbook](DEMO.md) for the conversation and the [voice runbook](VOICE_DEMO_RUNBOOK.md) for phone execution.
 
 ### Household permissions
 
@@ -91,15 +95,20 @@ Start with a synthetic clinical `POST /v1/events`, replay it with the same ID, t
 See the [API handoff](API.md), [architecture](ARCHITECTURE.md) and [verification record](IMPLEMENTATION.md).
 
 The only executable care action arranges a follow-up from an explicit clinician plan.
-Provider communication, confirmation, household permissions, location and medical records are simulated.
+Provider communication (except the optional demo phone call), confirmation, household permissions, location and medical records are simulated.
 Urgent-symptom routing is illustrative and has limited phrase coverage.
 Use fictional data on loopback only.
 Live reasoning quality and clinical suitability require independent evaluation.
 
 ## STAR household release
 
-- Households: Patel (Maya account owner; Raj care recipient; Leo child) and Morgan (Sarah, Daniel, Emma, Ruth).
+- Households: Sebasten (Emily account owner; Grace care recipient; Leo child) and Morgan (Sarah, Daniel, Emma, Ruth).
 - Every request needs a synthetic `X-Acting-User`; missing or unknown identity is rejected (`HOUSEHOLD_AUTH=required`).
-- Synthetic upstream sync, proactive conversation messages, scheduling preferences and approval-gated appointment
-  coordination with simulated PCP, insurance, eligibility, network, slots and confirmation. See [API.md](API.md).
+- Proactive conversation messages grounded in caregiver observations and clinician plans, scheduling preferences and
+  approval-gated appointment coordination with simulated PCP, insurance, eligibility, network, slots and confirmation.
+  See [API.md](API.md).
+- Optional live phone call through ElevenLabs and Twilio (`VOICE_CALL_ENABLED=true`, see [VOICE_POC.md](VOICE_POC.md)):
+  one operator-attended call per approved request, to `DEMO_CLINIC_PHONE_NUMBER` only. The backend checks the date,
+  time, provider, approved limits, unavailable days and transcript before saving. No calendar is connected:
+  unavailable days come only from what the caregiver said in conversation.
 - Not real integrations, not HIPAA compliant, not clinically validated, no production authentication.

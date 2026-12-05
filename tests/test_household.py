@@ -43,7 +43,7 @@ def test_permission_matrix_is_explicit():
     allowed = {(a, p) for a in access.MEMBERS for p in access.MEMBERS if access.relationship(a, p)}
     assert allowed == {("sarah", "sarah"), ("daniel", "daniel"), ("emma", "emma"), ("ruth", "ruth"),
                        ("sarah", "emma"), ("daniel", "emma"), ("sarah", "ruth"),
-                       ("maya", "maya"), ("raj", "raj"), ("leo", "leo"), ("maya", "raj"), ("maya", "leo")}
+                       ("emily", "emily"), ("grace", "grace"), ("leo", "leo"), ("emily", "grace"), ("emily", "leo")}
     acting = {(a, p) for a in access.MEMBERS for p in access.MEMBERS if "act" in access.permissions(a, p)}
     assert allowed - acting == {("sarah", "ruth")}
 
