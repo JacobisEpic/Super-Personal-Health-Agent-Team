@@ -81,9 +81,10 @@ Values from the call are never filled in or guessed.
 
 ## Integration contract (not implemented yet)
 
-STAR's appointment workflow (`app/coordination.py` on the appointments branch) already prepares a request, takes patient approval, and records a `provider_confirmation` event through `apply_confirmation`. Voice should be an alternative *transport* for that request, not a second state machine:
+STAR's appointment workflow (`app/coordination.py`, merged to `main` in PR #3) already prepares a request, takes patient approval, and records a `provider_confirmation` event through `apply_confirmation`. Voice should be an alternative *transport* for that request, not a second state machine:
 
 1. **Invocation.** In `submit_request`, after approval and only when `VOICE_CALL_ENABLED=true`, build an `AppointmentRequest` from the prepared request (patient, provider, reason, slot window, requester) and call `place_call(client, ledger, key=task_id, request)`. Otherwise keep today's simulated desk.
+   **Disclosure.** Build the call's dynamic variables only from the prepared request's consented `shared` dict (`patient`, `provider`, `appointment`, `reason`, `insurance`, `requested_by`). The agent prompt must not disclose anything beyond it.
 2. **Association.** Store `conversation_id` and `call_sid` on the existing `requests` row (new nullable columns, or a `voice_calls` table keyed by `task_id`). The task stays `REQUESTED`. Use `task_id` as the ledger/idempotency key so a double approval cannot dial twice.
 3. **Restart.** The existing worker `tick()` finds `REQUESTED` tasks with a pending `conversation_id` and calls `get_conversation()` once per tick (non-blocking) instead of `wait_for_result()`; the persisted ID makes this restart-safe.
 4. **Confirmation.** For a `confirmed` outcome, ingest a `mock_provider` / `provider_confirmation` event with `external_id=conversation_id`, `task_id`, `plan_item_id`, `appointment_at=outcome.appointment_at`, and text containing `evidence_excerpt`. `apply_confirmation` then runs its existing checks and moves the task to `CONFIRMED`/`RESOLVED`. Replaying the same conversation is idempotent through the immutable-source rule.
@@ -105,7 +106,7 @@ STAR's appointment workflow (`app/coordination.py` on the appointments branch) a
 
 ## Verification status
 
-- **Automated:** 52 voice tests plus the existing suite pass offline (`uv run --locked python -m pytest -q -W error`, 119 passed).
+- **Automated:** 52 voice tests plus the existing suite pass offline (`uv run --locked python -m pytest -q -W error`, 133 passed after merging `main`).
 - **Dry run:** verified locally with placeholder configuration; no request sent.
 - **Browser page:** served locally; state, masking and refusal while disabled verified with curl.
 - **Live call: NOT yet verified.** No ElevenLabs credentials were available in the build environment, and no ElevenLabs-initiated outbound conversation has been observed. The response-field handling follows the official API reference, not a captured live response.
