@@ -189,7 +189,7 @@ def test_passing_mentions_are_not_refused(c, text):
 
 
 @pytest.mark.parametrize("text", ["How is Daniel sleeping?", "Daniel has a bad cough.", "Show me Daniel's records",
-                                  "Please arrange a follow-up for Daniel", "Book Daniel a visit"])
+                                  "Please arrange a follow-up for Daniel", "Book Daniel a visit", "I need to book it for Daniel"])
 def test_health_or_request_mentions_are_refused(c, text):
     assert say(c, "sarah", "sarah", text, "ask-" + str(len(text))).json()["extraction_status"] == "access_refused"
 
