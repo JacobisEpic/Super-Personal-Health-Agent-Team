@@ -585,8 +585,10 @@ def evaluate(conversation, request, started, agent_id=None):
         reasons.append("no_explicit_receptionist_confirmation")
     elif day and (named := {w for w in WEEKDAYS if re.search(rf"\b{w}\b", excerpt, re.I)}) and WEEKDAYS[day.weekday()] not in named:
         reasons.append("transcript_names_a_different_day")
-    elif at and (said := {t for t in (_clock(m) for m in re.findall(r"\b\d{1,2}:\d{2}(?:\s*(?:a\.?m\.?|p\.?m\.?))?|\b\d{1,2}\s*(?:a\.?m\.?|p\.?m\.?)", excerpt, re.I)) if t}) \
-            and at not in said:
+    elif at and (said := {(t.hour % 12, t.minute) for t in (_clock(m) for m in re.findall(
+            r"\b\d{1,2}:\d{2}(?:\s*(?:a\.?m\.?|p\.?m\.?))?|\b\d{1,2}\s*(?:a\.?m\.?|p\.?m\.?)", excerpt, re.I)) if t}) \
+            and (at.hour % 12, at.minute) not in said:
+        # Compared on the 12-hour clock: "3:30 in the afternoon" carries no AM or PM, and the window check covers the half of day.
         reasons.append("transcript_names_a_different_time")
     fields = dict(appointment_date=day, appointment_time=at, appointment_timezone=zone,
                   confirmation_reference=_text(data.get("confirmation_reference")), evidence_excerpt=excerpt)
