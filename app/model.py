@@ -31,7 +31,9 @@ recall for a supported question, care_status for a care task, unknown for missin
 recorded for new observations, acknowledge otherwise. For recall, compose an extractive answer:
 use quotations to select and order the shortest verbatim excerpts that answer the question, preserving
 negation and attribution. Include their source IDs in reply_evidence_ids. Prefer 1-3 relevant records."""
-REVIEW_PROMPT = """Identify connections between active clinician plans and recent positive patient symptom reports.
+REVIEW_PROMPT = """Identify connections between active clinician plans and recent positive patient symptom reports,
+or observations about the patient made by an authorized caregiver (category observation, from a source named
+"Caregiver conversation ..."). Cite every active report that matches the plan trigger, each with its memory_id.
 Return zero or more care_gap candidates, only for arrange_followup. Match the specific trigger in the care plan.
 Cite the plan source as clinician_instruction and the relevant active symptom source as patient_report with its memory_id.
 Optional environmental, lifestyle or clinical evidence may be possible_context only when genuinely relevant.

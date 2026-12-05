@@ -50,16 +50,21 @@ def approve(c, tid, revision, key="approve"):
 
 def test_sync_is_idempotent_and_background_review_posts_one_proactive_message(c):
     task = proposed(c)
-    assert task["state"] == "PROPOSED" and task["due_date"] == "2026-04-28"
+    assert task["state"] == "PROPOSED" and task["due_date"] == "2026-04-21"
     assert c.post("/v1/demo/sync", headers=EMILY).json()["created"] == []
     c.post(B + "/agent/review", headers=EMILY, json={}).raise_for_status()
     c.post("/v1/demo/advance", headers=EMILY, json={}).raise_for_status()
     messages = c.get(B + "/messages", headers=EMILY).json()
     proactive = [m for m in messages if m["processing_status"] == "proactive"]
     assert len(proactive) == 1 and proactive[0]["result"]["task_id"] == task["id"]
-    assert "blood pressure recheck" in proactive[0]["content"]
-    with connect(c.app.state.service.path) as db:
-        assert len(rows(db, "SELECT id FROM sources WHERE external_id LIKE 'upstream_%'")) == 2
+    text, cited = proactive[0]["content"], proactive[0]["result"]["evidence_ids"]
+    # Grounded in Emily's stored observations and Dr. Rivera's plan, quoted with their dates; no clinical conclusion.
+    assert "“Mom was more confused this afternoon than she usually is.” (April 4)" in text and "visit on April 3" in text
+    assert "caregiver-reported difficulties with memory or daily functioning increase" in text and "due by 2026-04-21" in text
+    assert not any(w in text.lower() for w in ("progress", "worsen", "diagnos", "decline", "dementia"))
+    assert cited == ["rec_r_visit", "hist_g_01", "hist_g_02", "hist_g_03", "hist_g_05", "hist_g_07"] or set(cited) == {
+        "rec_r_visit", "hist_g_01", "hist_g_02", "hist_g_03", "hist_g_05", "hist_g_07"}
+    assert "keeping track" not in text and "Thursdays" not in text  # Not a change the plan names; not a clinical report.
 
 
 def test_negative_controls_without_matching_plan(c):
@@ -70,7 +75,8 @@ def test_negative_controls_without_matching_plan(c):
 
 def test_full_appointment_flow_with_remembered_preference(c):
     say(c, "Mom prefers morning appointments.", "pref")
-    pref, = [m for m in c.get(B + "/memory?kind=semantic", headers=EMILY).json() if m["category"] == "preference"]
+    pref, = [m for m in c.get(B + "/memory?kind=semantic", headers=EMILY).json()
+             if m["category"] == "preference" and not m["source_id"].startswith("hist_")]
     assert pref["canonical_key"] == "morning_appointments"
     task = proposed(c)
     reply = say(c, "Can you help me book her follow-up appointment?", "book")

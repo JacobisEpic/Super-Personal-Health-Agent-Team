@@ -5,7 +5,8 @@ from hashlib import sha256
 from fastapi import HTTPException
 
 from .context import citation, matches_trigger
-from .coordination import PCP, label, submit_request
+from .access import MEMBERS
+from .coordination import PCP, ZONE, label, submit_request
 from .store import add_memory, encode, now, one, rows, scoped, uid
 
 VOICE_SOURCE = "Phone call to scheduling desk"
@@ -57,7 +58,21 @@ def propose(db, pid, run_id, candidate, context):
     when = now(db)
     report = next((e["excerpt"] for e in evidence if e["role"] == "patient_report"), None)
     instruction = next(e for e in evidence if e["role"] == "clinician_instruction")
-    if report:
+    reports = [e for e in evidence if e["role"] == "patient_report"]
+    if reports and all(e["source_name"].startswith(CAREGIVER_SOURCE) for e in reports):
+        # Addressed to the caregiver. It quotes what they said and what the clinician wrote, and concludes nothing more.
+        first = MEMBERS[pid]["display_name"].split()[0]
+        def day(value):
+            t = datetime.fromisoformat(value).astimezone(ZONE)
+            return f"{t:%B} {t.day}"
+        said = "; ".join(f'“{e["excerpt"]}” ({day(e["occurred_at"])})' for e in sorted(reports, key=lambda e: e["occurred_at"]))
+        summary = (f'Since {first}\'s visit on {day(instruction["occurred_at"])}, you have told me: {said}. '
+                   f'{instruction["source_name"]} recorded this plan at that visit: “{plan["instruction"]}” '
+                   f'No follow-up is confirmed in the available records, and the plan is due by {plan["due_date"]}. '
+                   f'I can\'t say what these changes mean; that is for the clinician to assess.')
+        draft = (f'{first}\'s care plan asks for a follow-up visit if caregiver-reported difficulties increase. '
+                 f'Her caregiver has reported: {said}. Could you help schedule the visit by {plan["due_date"]}?')
+    elif report:
         summary = f'You reported “{report}” Your care plan says “{plan["instruction"]}” Follow-up is unconfirmed in the available records.'
         draft = f'My care plan asks me to arrange follow-up by {plan["due_date"]}. I reported “{report}” Could you help schedule the visit?'
     else:
@@ -68,6 +83,8 @@ def propose(db, pid, run_id, candidate, context):
     if any(e["role"] == "possible_context" for e in evidence):
         uncertainty += " The additional records provide context. They do not establish what caused the reported symptoms."
     title = "Arrange follow-up"
+    offer = ("Would you like me to help arrange the visit and prepare a summary of your observations for it?"
+             if reports and reports[0]["source_name"].startswith(CAREGIVER_SOURCE) else "Would you like me to help arrange it?")
     if task:
         db.execute("UPDATE tasks SET evidence=?,draft=?,updated_at=? WHERE profile_id=? AND id=?",
                    (encode(evidence), draft, when, pid, task["id"]))
@@ -84,7 +101,7 @@ def propose(db, pid, run_id, candidate, context):
                title, plan["due_date"], "PROPOSED", encode(evidence), draft, run_id, when, when))
     # The same insight and task power this proactive conversation message; its client_id makes it unique.
     db.execute("INSERT OR IGNORE INTO messages VALUES (?,?,?,?,?,?,?,?,?)", (uid("proactive"), pid, "assistant",
-               f"{summary} Would you like me to help arrange it?", when, plan["source_id"], f"proactive-{iid}", "proactive",
+               f"{summary} {offer}", when, plan["source_id"], f"proactive-{iid}", "proactive",
                encode({"kind": "proactive", "insight_id": iid, "task_id": tid, "evidence_ids": [e["id"] for e in evidence]})))
     return iid, tid
 

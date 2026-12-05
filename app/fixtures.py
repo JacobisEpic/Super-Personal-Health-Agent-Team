@@ -31,6 +31,46 @@ def moved(event, days):
     return event.model_copy(update={"occurred_at": datetime.fromisoformat(shift(event.occurred_at.isoformat(), days)), "payload": payload})
 
 
+GRACE_PLAN = "Arrange a follow-up visit with Dr. Rivera if caregiver-reported difficulties with memory or daily functioning increase."
+# Changes the clinician's plan names. A report supports the plan only when it contains one of these cues.
+GRACE_TRIGGERS = ["repeated questions", "more confused", "trouble remembering", "more medication reminders"]
+# Emily's earlier conversations about Grace, replayed on reset in the shape `Service.chat` stores a caregiver message:
+# a "Caregiver conversation" source, the user and assistant message rows, and one memory citing that source verbatim.
+CAREGIVER_HISTORY = [
+    ("hist_g_01", "2026-03-31T18:10:00-04:00", "episodic", "observation", "repeated_questions",
+     "Mom repeated the same questions about dinner several times tonight."),
+    ("hist_g_02", "2026-04-02T19:00:00-04:00", "episodic", "observation", "memory_difficulty",
+     "Mom had trouble remembering whether she ate lunch today."),
+    ("hist_g_03", "2026-04-04T16:30:00-04:00", "episodic", "observation", "confusion",
+     "Mom was more confused this afternoon than she usually is."),
+    ("hist_g_04", "2026-04-06T09:15:00-04:00", "semantic", "preference", "morning_appointments",
+     "Mom is clearest in the mornings, so she prefers morning appointments."),
+    ("hist_g_05", "2026-04-07T20:00:00-04:00", "episodic", "observation", "medication_reminders",
+     "I'm giving Mom more medication reminders than I used to."),
+    ("hist_g_06", "2026-04-09T12:00:00-04:00", "semantic", "preference", "scheduling",
+     "I can't do Thursdays. I'm unavailable to take Mom to appointments on Thursdays."),
+    ("hist_g_07", "2026-04-10T21:00:00-04:00", "episodic", "observation", "repeated_questions_and_confusion",
+     "Mom repeated more questions today, and she was more confused in the late afternoon again."),
+    ("hist_g_08", "2026-04-12T20:30:00-04:00", "episodic", "observation", "care_coordination",
+     "I'm having a hard time keeping track of everything in Mom's care."),
+]
+
+
+def replay_caregiver_history(db, days):
+    name = f"Caregiver conversation ({MEMBERS['emily']['display_name']})"
+    for sid, when, kind, category, key, text in CAREGIVER_HISTORY:
+        source, _ = insert_event(db, moved(fixture("grace", sid, "patient", name, "patient_observation", when, text), days), sid)
+        mid = add_memory(db, "grace", source, kind, category, key, text, {"frequency": None, "time_window": None}, mid="mem_" + sid)
+        reply = ("Got it. I'll remember that preference and use it when arranging appointments." if category == "preference"
+                 else "I saved your report in your patient memory. You can inspect its source below.")
+        result = encode({"message_id": sid, "reply": reply, "evidence_ids": [], "extracted_memory_ids": [mid],
+                         "extraction_status": "processed", "acting_user": "emily"})
+        db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,?)",
+                   (sid, "grace", "user", text, source["occurred_at"], sid, sid, "processed", result))
+        db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,?)",
+                   (sid + "_reply", "grace", "assistant", reply, source["occurred_at"], sid, sid, "processed", result))
+
+
 def pollen(pid, when):
     return fixture(pid, f"pollen-{when[:16]}", "environment", "Simulated regional feed", "environment_observation",
                    when, "High tree pollen reported for the synthetic New York region.")
@@ -86,11 +126,14 @@ def seed(db, variant="main", demo=True, only=None, calendar="fixed"):
         fixture("leo", "rec_l_wellchild", "ehr", "Pediatric clinic", "clinical_encounter",
                 "2026-02-03T16:00:00-05:00", "Well-child visit. Immunizations up to date."),
         fixture("grace", "rec_r_pcp", "ehr", "Riverside Primary Care", "clinical_fact", "2026-02-20T10:00:00-05:00",
-                "Primary care provider: Dr. Elena Rivera, Riverside Primary Care. Hypertension managed with amlodipine."),
-        fixture("grace", "rec_r_cardiology", "ehr", "Hudson Heart Center", "clinical_encounter", "2026-03-18T14:00:00-04:00",
-                "Cardiology visit. Blood pressure 148/92. Amlodipine dose increased by the cardiologist."),
-        fixture("grace", "wear_r_steps", "wearable", "Apple Watch", "wearable_observation", "2026-04-13T20:00:00-04:00",
-                "Step count 3,400 on April 13.", device_id="apple-watch-grace", observation_type="step_count", value=3400, unit="steps"),
+                "Primary care provider: Dr. Elena Rivera, Riverside Primary Care. Established diagnosis: Alzheimer's disease. "
+                "Lives at home with family-supported care."),
+        fixture("grace", "rec_r_visit", "ehr", "Riverside Primary Care", "care_plan", "2026-04-03T10:30:00-04:00",
+                "Outpatient visit with Dr. Elena Rivera. Alzheimer's disease, living at home with support from her daughter. "
+                "Plan: family to monitor changes in memory and daily functioning. Contact the clinic to arrange a follow-up "
+                "visit if caregiver-reported difficulties increase.",
+                care_plan_items=[dict(external_item_id="memory-followup-1", action_type="arrange_followup",
+                                      instruction=GRACE_PLAN, due_date="2026-04-21", trigger_conditions=GRACE_TRIGGERS)]),
     ]
     if variant != "no_care_plan":
         events.append(fixture("sarah", "rec_a_discharge", "ehr", "Hospital B / Emergency", "care_plan",
@@ -104,7 +147,6 @@ def seed(db, variant="main", demo=True, only=None, calendar="fixed"):
                            ("daniel", "msg_b_read", "I read a book every evening before bed."),
                            ("emma", "msg_c_soccer", "I play soccer after school on Tuesdays."),
                            ("ruth", "msg_d_walk", "I walk around the block after lunch most days."),
-                           ("grace", "msg_r_walk", "I take a short walk with Leo after dinner most evenings."),
                            ("emily", "msg_m_yoga", "I do yoga on Saturday mornings."),
                            ("leo", "msg_l_chess", "I go to chess club on Thursdays.")]:
         if pid not in members:
@@ -114,6 +156,8 @@ def seed(db, variant="main", demo=True, only=None, calendar="fixed"):
         mid = add_memory(db, pid, source, "semantic", "routine", "regular_activity", text, {"extraction": "seeded"}, mid="mem_"+sid)
         db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,?)",
                    (sid, pid, "user", text, source["occurred_at"], sid, sid, "seeded", encode({"extracted_memory_ids":[mid]})))
+    if "grace" in members:
+        replay_caregiver_history(db, days)
     if variant == "followup_confirmed" and only is None:
         plan = one(db, "SELECT id FROM plans WHERE profile_id='sarah'")
         ev = fixture("sarah", "provider_a_existing", "mock_provider", "Simulated scheduling desk", "provider_confirmation",
@@ -126,16 +170,7 @@ def seed(db, variant="main", demo=True, only=None, calendar="fixed"):
 
 # A synthetic upstream clinical feed. Records become available at their timestamp and are pulled by `sync`,
 # from both the scheduled worker and the presenter control, through the same idempotent ingestion path.
-UPSTREAM = [
-    fixture("grace", "upstream_r_bmp", "ehr", "Hudson Heart Center", "clinical_fact", "2026-04-14T07:00:00-04:00",
-            "Basic metabolic panel within reference range."),
-    fixture("grace", "upstream_r_followup", "ehr", "Hudson Heart Center", "care_plan", "2026-04-14T07:30:00-04:00",
-            "Cardiology follow-up note. Blood pressure remains above goal after the amlodipine increase. "
-            "Arrange a primary care follow-up within 14 days for a blood pressure recheck.",
-            care_plan_items=[dict(external_item_id="pcp-recheck-1", action_type="arrange_followup",
-                                  instruction="Arrange a primary care follow-up within 14 days for a blood pressure recheck.",
-                                  due_date="2026-04-28", trigger_conditions=[])]),
-]
+UPSTREAM = []
 
 
 def upstream_due(clock, days=0):
