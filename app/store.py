@@ -7,9 +7,11 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from fastapi import HTTPException
 
+from .access import MEMBERS
+
 START = "2026-04-13T21:00:00+00:00"
 MORNING = "2026-04-14T12:00:00+00:00"
-PROFILES = ("sarah", "daniel", "emma", "ruth")
+PROFILES = tuple(MEMBERS)
 JSON_FIELDS = {"payload", "structured_value", "trigger_conditions", "evidence", "result",
                "retrieved_source_ids", "insight_ids", "task_ids", "reply_evidence_ids"}
 SCHEMA = """

@@ -16,7 +16,7 @@ MESSAGE = "Work's been fine, but I woke up coughing twice this week."
 
 @pytest.fixture
 def client(tmp_path):
-    with TestClient(create_app(tmp_path / "demo.db", MockModel(), demo=True)) as client:
+    with TestClient(create_app(tmp_path / "demo.db", MockModel(), demo=True, auth="legacy")) as client:
         yield client
 
 
@@ -34,10 +34,10 @@ def run_flow(c, variant="main"):
 
 def test_demo_and_reopen(tmp_path):
     path = tmp_path / "demo.db"
-    with TestClient(create_app(path, MockModel(), demo=True)) as c:
+    with TestClient(create_app(path, MockModel(), demo=True, auth="legacy")) as c:
         result, tasks = run_flow(c)
         assert len(tasks) == 1
-        assert result["runs"][0]["status"] == "accepted"
+        assert next(r for r in result["runs"] if r["profile_id"] == "sarah")["status"] == "accepted"
         assert len(result["injected_event_ids"]) == 2
         assert send(c).json() == send(c).json()
         assert send(c, "Different content").status_code == 409
@@ -52,7 +52,7 @@ def test_demo_and_reopen(tmp_path):
         assert task["actions"] == [] and task["due_date"] == "2026-04-15"
         assert c.post(BASE+"/agent/review").json()["status"] == "no_op"
         assert c.post("/v1/demo/advance").json()["runs"] == []
-    with TestClient(create_app(path, MockModel(), demo=True)) as c:
+    with TestClient(create_app(path, MockModel(), demo=True, auth="legacy")) as c:
         assert c.get(BASE + "/tasks").json() == tasks
         memory = c.get(BASE + "/memory?kind=episodic").json()
         assert memory[0]["structured_value"] == {"frequency": "twice", "time_window": "this week"}
@@ -190,7 +190,7 @@ def test_concurrent_review_and_dismiss(client):
 
 
 def test_wall_clock_worker_independent(tmp_path):
-    with TestClient(create_app(tmp_path/"wall.db", MockModel(), demo=False, interval=.05)) as c:
+    with TestClient(create_app(tmp_path/"wall.db", MockModel(), demo=False, interval=.05, auth="legacy")) as c:
         assert c.get("/health").json()["worker_running"]
         assert c.post("/v1/demo/reset").status_code == 404
         assert send(c).is_success

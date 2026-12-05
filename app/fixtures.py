@@ -4,7 +4,7 @@ from .access import MEMBERS
 from .domain import Event
 from .store import MORNING, START, add_memory, encode, insert_event, one
 
-PROFILE_DATA = [(pid, member["display_name"]) for pid, member in MEMBERS.items()]
+PROFILE_DATA = [(pid, member["display_name"], member["household_id"]) for pid, member in MEMBERS.items()]
 
 
 def fixture(pid, sid, source, name, kind, when, text, **payload):
@@ -33,12 +33,12 @@ def seed(db, variant="main", demo=True, only=None):
         for table in ("actions", "tasks", "insights", "runs", "messages", "memory", "plans", "sources", "profiles", "settings"):
             db.execute(f"DELETE FROM {table}")
         db.execute("INSERT INTO settings VALUES (1,?,?,?)", (START, variant, "demo" if demo else "wall"))
-    members = set(only or (pid for pid, _ in PROFILE_DATA))
-    for pid, name in PROFILE_DATA:
+    members = set(only or (pid for pid, _, _ in PROFILE_DATA))
+    for pid, name, home in PROFILE_DATA:
         if pid not in members:
             continue
         next_review = MORNING if demo else (datetime.now(UTC) + timedelta(minutes=1)).isoformat()
-        db.execute("INSERT INTO profiles VALUES (?,?,?,?,?,?,0)", (pid, "morgan", name, "America/New_York",
+        db.execute("INSERT INTO profiles VALUES (?,?,?,?,?,?,0)", (pid, home, name, "America/New_York",
                    "New York", next_review))
     events = [
         fixture("sarah", "rec_a_allergy", "ehr", "Hospital A / Allergy", "clinical_fact",

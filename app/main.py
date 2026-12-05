@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .access import acting_user, authorize, household_view, relationship
+from .access import ACT, VIEW, acting_user, authorize, household_view, relationship
 from .fixtures import pollen
 from .domain import Action, Advance, Approval, Chat, Confirmation, Event, Reset, Review
 from .model import LiveModel, MockModel
@@ -23,7 +23,11 @@ Limit = Annotated[int, Query(ge=1, le=100)]
 Actor = Annotated[str | None, Depends(acting_user)]
 
 
-def create_app(path=None, provider=None, demo=None, interval=None):
+def create_app(path=None, provider=None, demo=None, interval=None, auth=None):
+    # required: every patient route needs X-Acting-User (fail closed). legacy: no header acts as the URL patient.
+    auth = auth or os.getenv("HOUSEHOLD_AUTH") or "required"
+    if auth not in {"required", "legacy"}:
+        raise ValueError("HOUSEHOLD_AUTH must be required or legacy")
     demo = (os.getenv("DEMO_MODE") or "true").lower() == "true" if demo is None else demo
     mode = os.getenv("LLM_MODE") or "mock"
     if mode not in {"mock", "live"}:
@@ -65,6 +69,14 @@ def create_app(path=None, provider=None, demo=None, interval=None):
         app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"],
                            allow_headers=["Content-Type", "X-Acting-User"])
 
+    def who(actor, pid=None, need=VIEW):
+        """Resolve the acting user and enforce the household policy before any patient data is read."""
+        if actor is None:
+            if auth == "required" or pid is None:
+                raise HTTPException(401, "Send X-Acting-User to identify the acting household member")
+            actor = pid
+        return authorize(actor, pid, need) if pid else actor
+
     def require_demo():
         if not demo:
             raise HTTPException(404, "Demo controls are disabled")
@@ -77,6 +89,8 @@ def create_app(path=None, provider=None, demo=None, interval=None):
 
     @app.get("/v1/profiles")
     def profiles(actor: Actor):
+        if actor is None and auth == "required":
+            who(actor)
         with connect(path) as db:
             people = [profile(db, pid) for pid in PROFILES]
         if actor is None:
@@ -86,9 +100,7 @@ def create_app(path=None, provider=None, demo=None, interval=None):
 
     @app.get("/v1/household")
     def household(actor: Actor):
-        if actor is None:
-            raise HTTPException(401, "Send X-Acting-User to view household permissions")
-        return household_view(actor)
+        return household_view(who(actor))
 
     @app.post("/v1/events")
     def ingest(event: Event):
@@ -96,12 +108,11 @@ def create_app(path=None, provider=None, demo=None, interval=None):
 
     @app.post("/v1/profiles/{pid}/chat")
     def chat(pid: str, actor: Actor, body: Chat):
-        authorize(actor or pid, pid)
-        return app.state.service.chat(pid, body, actor or pid)
+        return app.state.service.chat(pid, body, who(actor, pid))
 
     @app.get("/v1/profiles/{pid}/messages")
     def messages(pid: str, actor: Actor, limit: Limit = 40):
-        authorize(actor or pid, pid)
+        who(actor, pid)
         with connect(path) as db:
             profile(db, pid)
             return rows(db, "SELECT * FROM messages WHERE profile_id=? ORDER BY rowid DESC LIMIT ?", (pid, limit))[::-1]
@@ -109,7 +120,7 @@ def create_app(path=None, provider=None, demo=None, interval=None):
     @app.get("/v1/profiles/{pid}/sources")
     def sources(pid: str, actor: Actor, source_type: Literal["ehr", "patient", "environment", "mock_provider", "wearable"] | None = None,
                 limit: Limit = 40):
-        authorize(actor or pid, pid)
+        who(actor, pid)
         with connect(path) as db:
             profile(db, pid)
             return rows(db, """SELECT * FROM sources WHERE profile_id=? AND (? IS NULL OR source_type=?)
@@ -117,7 +128,7 @@ def create_app(path=None, provider=None, demo=None, interval=None):
 
     @app.get("/v1/profiles/{pid}/sources/{sid}")
     def source(pid: str, actor: Actor, sid: str):
-        authorize(actor or pid, pid)
+        who(actor, pid)
         with connect(path) as db:
             profile(db, pid)
             return scoped(db, "sources", pid, sid)
@@ -125,7 +136,7 @@ def create_app(path=None, provider=None, demo=None, interval=None):
     @app.get("/v1/profiles/{pid}/memory")
     def memory(pid: str, actor: Actor, kind: Literal["clinical", "episodic", "semantic"] | None = None,
                status: Literal["active", "superseded", "all"] = "active", limit: Limit = 40):
-        authorize(actor or pid, pid)
+        who(actor, pid)
         with connect(path) as db:
             profile(db, pid)
             return rows(db, """SELECT * FROM memory WHERE profile_id=? AND (? IS NULL OR kind=?)
@@ -134,7 +145,7 @@ def create_app(path=None, provider=None, demo=None, interval=None):
 
     @app.get("/v1/profiles/{pid}/timeline")
     def timeline(pid: str, actor: Actor, limit: Limit = 50):
-        authorize(actor or pid, pid)
+        who(actor, pid)
         with connect(path) as db:
             profile(db, pid)
             items = []
@@ -146,7 +157,7 @@ def create_app(path=None, provider=None, demo=None, interval=None):
 
     @app.post("/v1/profiles/{pid}/agent/review")
     def review(pid: str, actor: Actor, body: Review = Review()):
-        authorize(actor or pid, pid)
+        who(actor, pid)
         result = app.state.service.review(pid, "manual", body.reason)
         if result["status"] == "failed":
             raise HTTPException(503, detail=result)
@@ -154,14 +165,14 @@ def create_app(path=None, provider=None, demo=None, interval=None):
 
     @app.get("/v1/profiles/{pid}/agent/runs")
     def runs(pid: str, actor: Actor, limit: Limit = 30):
-        authorize(actor or pid, pid)
+        who(actor, pid)
         with connect(path) as db:
             profile(db, pid)
             return rows(db, "SELECT * FROM runs WHERE profile_id=? ORDER BY rowid DESC LIMIT ?", (pid, limit))
 
     @app.get("/v1/profiles/{pid}/insights")
     def insights(pid: str, actor: Actor, limit: Limit = 30):
-        authorize(actor or pid, pid)
+        who(actor, pid)
         with connect(path) as db:
             profile(db, pid)
             items = rows(db, """SELECT i.*,t.state AS task_state,t.due_date,t.id AS task_id FROM insights i
@@ -172,7 +183,7 @@ def create_app(path=None, provider=None, demo=None, interval=None):
 
     @app.get("/v1/profiles/{pid}/tasks")
     def tasks(pid: str, actor: Actor, limit: Limit = 30):
-        authorize(actor or pid, pid)
+        who(actor, pid)
         with connect(path) as db:
             profile(db, pid)
             return [task_detail(db, pid, r["id"]) for r in rows(db,
@@ -180,12 +191,12 @@ def create_app(path=None, provider=None, demo=None, interval=None):
 
     @app.post("/v1/profiles/{pid}/tasks/{tid}/approve")
     def approve(pid: str, actor: Actor, tid: str, body: Approval):
-        authorize(actor or pid, pid)
+        who(actor, pid, ACT)
         return app.state.service.transition(pid, tid, "APPROVED", body.client_action_id, body.expected_revision)
 
     @app.post("/v1/profiles/{pid}/tasks/{tid}/dismiss")
     def dismiss(pid: str, actor: Actor, tid: str, body: Action):
-        authorize(actor or pid, pid)
+        who(actor, pid, ACT)
         return app.state.service.transition(pid, tid, "DISMISSED", body.client_action_id)
 
     @app.get("/v1/demo/state")
@@ -202,6 +213,8 @@ def create_app(path=None, provider=None, demo=None, interval=None):
     @app.post("/v1/demo/advance")
     def advance(actor: Actor, body: Advance = Advance()):
         require_demo()
+        if actor is None and auth == "required":
+            who(actor)
         result = app.state.service.advance()
         if actor is None:
             return result
@@ -214,7 +227,7 @@ def create_app(path=None, provider=None, demo=None, interval=None):
     @app.post("/v1/demo/environment/{pid}")
     def environment(pid: str, actor: Actor):
         require_demo()
-        authorize(actor or pid, pid)
+        who(actor, pid)
         service = app.state.service
         with service.lock(pid):
             with connect(path) as db:
@@ -224,7 +237,7 @@ def create_app(path=None, provider=None, demo=None, interval=None):
     @app.post("/v1/demo/confirm")
     def confirm(body: Confirmation, actor: Actor):
         require_demo()
-        authorize(actor or body.profile_id, body.profile_id)
+        who(actor, body.profile_id, ACT)
         return app.state.service.confirm(body)
 
     @app.get("/", include_in_schema=False)
