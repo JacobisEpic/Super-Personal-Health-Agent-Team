@@ -41,10 +41,11 @@ ZONE_ALIASES = {"est": "America/New_York", "edt": "America/New_York", "et": "Ame
 CONFIRMS = re.compile(r"\b(confirm(ed|ing)?|booked|scheduled|all set|you're set|you are set|got (you|him|her|them) down|"
                       r"put (you|him|her|them) down|see (you|him|her|them)|reserved)\b", re.I)
 NEGATES = re.compile(r"\b(not|no|can't|cannot|couldn't|unable|won't|unfortunately)\b|n't\b", re.I)
-# A plain "yes" confirms only as the reply to an agent question that asks to book or confirm a specific day and time.
+# A plain "yes" confirms only as the reply to an agent question that asks to confirm a specific day and time.
+# "Can I book Friday at 9?" followed by "Yes" is agreement to proceed, not yet a confirmed booking.
 AFFIRMS = re.compile(r"^\W*((uh|um|oh|ah)\W+)?(yes|yeah|yep|yup|correct|that's right|that is right|right|sure|absolutely|"
                      r"certainly|it is|ok|okay)\b", re.I)
-ASKS_TO_BOOK = re.compile(r"\b(confirm(ed|ing)?|book(ed|ing)?)\b", re.I)
+ASKS_TO_CONFIRM = re.compile(r"\bconfirm(ed|ing)?\b", re.I)
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 NAMES_DAY = re.compile(r"\b(" + "|".join(WEEKDAYS) + r"|january|february|march|april|may|june|july|august|september|october|"
                        r"november|december|\d{1,2}(st|nd|rd|th))\b", re.I)
@@ -487,19 +488,19 @@ def transcript_turns(conversation):
     return turns
 
 
-def asks_to_book_a_specific_time(turn):
-    return bool(turn and turn.role == "agent" and "?" in turn.message and ASKS_TO_BOOK.search(turn.message)
+def asks_to_confirm_a_specific_time(turn):
+    return bool(turn and turn.role == "agent" and "?" in turn.message and ASKS_TO_CONFIRM.search(turn.message)
                 and NAMES_DAY.search(turn.message) and NAMES_TIME.search(turn.message))
 
 
 def confirmation_excerpt(turns):
     """The receptionist (ElevenLabs role 'user') must explicitly confirm: in their own words, or with a plain yes to the
-    agent's immediately preceding question asking to book or confirm a specific day and time. Returns the exchange."""
+    agent's immediately preceding question asking to confirm a specific day and time. Returns the exchange."""
     for i in range(len(turns) - 1, -1, -1):
         turn = turns[i]
         if turn.role != "user" or NEGATES.search(turn.message) or DEFERS.search(turn.message):
             continue
-        if CONFIRMS.search(turn.message) or (AFFIRMS.search(turn.message) and i and asks_to_book_a_specific_time(turns[i - 1])):
+        if CONFIRMS.search(turn.message) or (AFFIRMS.search(turn.message) and i and asks_to_confirm_a_specific_time(turns[i - 1])):
             prior = next((t for t in reversed(turns[:i]) if t.role == "agent"), None)
             lines = ([f"STAR: {prior.message}"] if prior else []) + [f"Receptionist: {turn.message}"]
             return "\n".join(lines)[:600]

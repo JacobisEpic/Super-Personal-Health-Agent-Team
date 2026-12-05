@@ -117,13 +117,15 @@ def test_outbound_request_construction():
     assert body["conversation_initiation_client_data"]["dynamic_variables"] == {
         "patient_name": "Grace Sebasten", "provider_name": "Dr. Morgan", "appointment_reason": "Routine clinician-requested follow-up",
         "preferred_window": "Weekday mornings", "caregiver_name": "Emily Sebasten", "current_date": "December 5, 2026",
-        "timezone": "America/New_York", "scheduling_preferences": "Weekday mornings"}
+        "timezone": "America/New_York", "scheduling_preferences": "None on file", "calendar_conflicts": "None on file",
+        "scheduling_constraints": "Weekday mornings, December 6 through December 19, between 08:00 AM and 12:00 PM",
+        "follow_up_deadline": "Saturday, December 19, 2026"}
 
 
 def test_exact_dynamic_variable_names():
     assert tuple(REQUEST.dynamic_variables()) == voice.DYNAMIC_VARIABLES == (
         "patient_name", "provider_name", "appointment_reason", "preferred_window", "caregiver_name", "current_date", "timezone",
-        "scheduling_preferences")
+        "scheduling_preferences", "scheduling_constraints", "calendar_conflicts", "follow_up_deadline")
 
 
 def test_destination_allowlisting():
@@ -418,13 +420,25 @@ def test_published_agent_null_timezone_uses_the_request_zone_but_a_stated_zone_m
     assert run(appointment_timezone="Mars/Base").reasons == ["invalid_or_missing_timezone"]
 
 
-def test_a_bare_yes_on_a_call_the_provider_marked_failed_is_not_a_confirmation():
-    """The first live call: the receptionist said only "Yes." and hung up; ElevenLabs marked the call failed."""
-    turns = [{"role": "agent", "message": "Can I book Grace Sebasten for Monday, December 7, 2026 at 9:30 AM with Dr. Morgan?"},
-             {"role": "user", "message": "Yes."}, {"role": "agent", "message": "Great, thank..."},
-             {"role": "user", "message": "It's always."}]
-    outcome = evaluate(conversation(transcript=turns, analysis={"call_successful": "failure",
-                                                                "data_collection_results": collection(**LIVE_12)}),
-                       REQUEST, STARTED, "agent_star")
-    assert outcome.status == "review_required"
-    assert outcome.reasons == ["analysis_marked_call_failed", "no_explicit_receptionist_confirmation"]
+def test_a_plain_yes_confirms_only_after_the_agent_asks_to_confirm_a_specific_time():
+    """Shapes of the live calls: "Yes." to the opening "Can I book ...?" is agreement, not a booking. A yes to STAR's
+    request to confirm a named day and time is. ElevenLabs' own success flag is kept for diagnostics and decides nothing."""
+    def run(turns, flag="failure"):
+        return evaluate(conversation(transcript=turns, analysis={"call_successful": flag,
+                                                                 "data_collection_results": collection(**LIVE_12)}),
+                        REQUEST, STARTED, "agent_star")
+    opening = [{"role": "agent", "message": "Can I book Grace Sebasten for Monday, December 7, 2026 at 9:30 AM with Dr. Morgan?"},
+               {"role": "user", "message": "Yes."}]
+    bare = run(opening + [{"role": "agent", "message": "Great, thank..."}, {"role": "user", "message": "It's always."}])
+    assert bare.status == "review_required" and bare.reasons == ["no_explicit_receptionist_confirmation"]
+    vague = run(opening + [{"role": "agent", "message": "Could you please confirm the booking?"}, {"role": "user", "message": "Uh, yes."}])
+    assert vague.reasons == ["no_explicit_receptionist_confirmation"]
+    asked = run(opening + [{"role": "agent", "message": "Thank you. Can you confirm Monday, December 7 at 9:30 AM with Dr. Morgan?"},
+                           {"role": "user", "message": "Uh, yes."}])
+    assert asked.status == "confirmed" and asked.call_successful == "failure" and "Receptionist: Uh, yes." in asked.evidence_excerpt
+    declined = run(opening + [{"role": "agent", "message": "Can you confirm Monday, December 7 at 9:30 AM?"},
+                              {"role": "user", "message": "No, Monday is full."}])
+    assert declined.status == "review_required"
+    other_day = run(opening + [{"role": "agent", "message": "Can you confirm Thursday, December 10 at 9:30 AM?"},
+                               {"role": "user", "message": "Yes."}])
+    assert other_day.reasons == ["transcript_names_a_different_day"]
