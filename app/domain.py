@@ -17,7 +17,7 @@ class PlanItem(Model):
     action_type: Literal["arrange_followup"]
     instruction: Text
     due_date: date
-    trigger_conditions: list[Text] = Field(min_length=1, max_length=8)
+    trigger_conditions: list[Text] = Field(default_factory=list, max_length=8)
 
 
 class Payload(Model):
@@ -133,7 +133,7 @@ class Proposal(Model):
     kind: Literal["care_gap"]
     action_type: Literal["arrange_followup"]
     plan_item_id: Id
-    evidence: list[Reference] = Field(min_length=2, max_length=8)
+    evidence: list[Reference] = Field(min_length=1, max_length=8)
 
 
 class ReviewOutput(Model):

@@ -224,6 +224,18 @@ def create_app(path=None, provider=None, demo=None, interval=None, auth=None):
         return {**result, "runs": [r for r in result["runs"] if relationship(actor, r["profile_id"])],
                 "injected_event_ids": [i for i in result["injected_event_ids"] if relationship(actor, owners[i])]}
 
+    @app.post("/v1/demo/sync")
+    def sync(actor: Actor):
+        """Presenter control: the same upstream pull the worker runs, followed by an event-driven review."""
+        require_demo()
+        if actor is None and auth == "required":
+            who(actor)
+        result = app.state.service.sync(review=True)
+        if actor is None:
+            return result
+        return {**result, "created": [e for e in result["created"] if relationship(actor, e["profile_id"])],
+                "runs": [r for r in result["runs"] if relationship(actor, r["profile_id"])]}
+
     @app.post("/v1/demo/environment/{pid}")
     def environment(pid: str, actor: Actor):
         require_demo()

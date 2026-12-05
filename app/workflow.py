@@ -21,7 +21,8 @@ def validate_candidate(candidate, context):
     if len(set(source_ids)) != len(source_ids) or any(sid not in sources for sid in source_ids):
         raise EvidenceError("evidence_outside_retrieval_or_repeated")
     instructions = [r.id for r in candidate.evidence if r.role == "clinician_instruction"]
-    if instructions != [plan["source_id"]] or not any(r.role == "patient_report" for r in candidate.evidence):
+    needs_report = bool(plan["trigger_conditions"])
+    if instructions != [plan["source_id"]] or needs_report != any(r.role == "patient_report" for r in candidate.evidence):
         raise EvidenceError("missing_instruction_or_patient_report")
     evidence = []
     for ref in candidate.evidence:
@@ -47,12 +48,18 @@ def propose(db, pid, run_id, candidate, context):
     if task and (task["state"] != "PROPOSED" or task["evidence"] == evidence):
         return None
     when = now(db)
-    report = next(e["excerpt"] for e in evidence if e["role"] == "patient_report")
-    summary = f'You reported “{report}” Your care plan says “{plan["instruction"]}” Follow-up is unconfirmed in the available records.'
+    report = next((e["excerpt"] for e in evidence if e["role"] == "patient_report"), None)
+    instruction = next(e for e in evidence if e["role"] == "clinician_instruction")
+    if report:
+        summary = f'You reported “{report}” Your care plan says “{plan["instruction"]}” Follow-up is unconfirmed in the available records.'
+        draft = f'My care plan asks me to arrange follow-up by {plan["due_date"]}. I reported “{report}” Could you help schedule the visit?'
+    else:
+        summary = (f'{instruction["source_name"]} documented “{plan["instruction"]}” It is due by {plan["due_date"]}, '
+                   'and no appointment is confirmed in the available records.')
+        draft = f'Please schedule a follow-up visit by {plan["due_date"]}. Reason: {plan["instruction"]}'
     uncertainty = "An appointment may have been arranged elsewhere."
     if any(e["role"] == "possible_context" for e in evidence):
         uncertainty += " The additional records provide context. They do not establish what caused the reported symptoms."
-    draft = f'My care plan asks me to arrange follow-up by {plan["due_date"]}. I reported “{report}” Could you help schedule the visit?'
     title = "Arrange follow-up"
     if task:
         db.execute("UPDATE tasks SET evidence=?,draft=?,updated_at=? WHERE profile_id=? AND id=?",
@@ -66,6 +73,10 @@ def propose(db, pid, run_id, candidate, context):
                summary, uncertainty, title, encode(evidence), when, run_id))
     db.execute("INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL)", (tid, pid, plan["id"], candidate.action_type,
                title, plan["due_date"], "PROPOSED", encode(evidence), draft, run_id, when, when))
+    # The same insight and task power this proactive conversation message; its client_id makes it unique.
+    db.execute("INSERT OR IGNORE INTO messages VALUES (?,?,?,?,?,?,?,?,?)", (uid("proactive"), pid, "assistant",
+               f"{summary} Would you like me to help arrange it?", when, plan["source_id"], f"proactive-{iid}", "proactive",
+               encode({"kind": "proactive", "insight_id": iid, "task_id": tid, "evidence_ids": [e["id"] for e in evidence]})))
     return iid, tid
 
 

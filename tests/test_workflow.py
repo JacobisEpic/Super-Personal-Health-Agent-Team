@@ -42,7 +42,8 @@ def test_demo_and_reopen(tmp_path):
         assert send(c).json() == send(c).json()
         assert send(c, "Different content").status_code == 409
         history = c.get(BASE + "/messages").json()
-        assert len(history) == 3
+        assert len(history) == 4
+        assert [m["processing_status"] for m in history].count("proactive") == 1
         assert c.get(BASE + "/agent/runs").json()[0]["initiator"] == "demo_clock"
         insight, = c.get(BASE + "/insights").json()
         assert len(insight["evidence"]) == 5

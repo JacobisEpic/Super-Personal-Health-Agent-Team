@@ -97,6 +97,11 @@ class MockModel:
             if plan["resolution_event_id"] or any(t["plan_item_id"] == plan["id"] and t["state"] != "PROPOSED"
                                                   for t in context["tasks"]):
                 continue
+            if not plan["trigger_conditions"]:
+                # A documented responsibility with no symptom trigger: propose it while it is unconfirmed.
+                candidates.append(dict(kind="care_gap", action_type="arrange_followup", plan_item_id=plan["id"],
+                                       evidence=[{"id": plan["source_id"], "role": "clinician_instruction"}]))
+                continue
             report = next((f for f in context["facts"] if f["category"] == "symptom" and
                            matches_trigger(plan["trigger_conditions"], f["content"])), None)
             if not report:

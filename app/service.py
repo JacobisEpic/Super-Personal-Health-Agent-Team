@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from .access import MEMBERS, mentioned_members, relationship
 from .context import is_negated, retrieve
 from .domain import ChatOutput, ReviewOutput
-from .fixtures import fixture, morning_environment, seed
+from .fixtures import fixture, morning_environment, seed, upstream_due
 from .model import ModelFailure, correction
 from .store import (MORNING, PROFILES, add_memory, connect, encode, initialize, insert_event, now,
                     one, plan_id, profile, scoped, uid, utc, utcnow)
@@ -222,7 +222,16 @@ class Service:
                         return finish(db, "failed", "model_unavailable_or_invalid")
                     return finish(db, "rejected", str(exc) if isinstance(exc, EvidenceError) else "invalid_proposal_schema")
 
+    def sync(self, review=False):
+        """Pull due records from the synthetic upstream feed. Replays are no-ops, so this is safe to repeat."""
+        with connect(self.path) as db:
+            clock = now(db)
+        created = [(e.profile_id, r["event_id"]) for e in upstream_due(clock) if (r := self.ingest(e))["created"]]
+        runs = [self.review(pid, "event", "sync") for pid in dict.fromkeys(p for p, _ in created)] if review else []
+        return {"clock": clock, "created": [{"profile_id": p, "event_id": i} for p, i in created], "runs": runs}
+
     def tick(self, initiator="worker"):
+        self.sync()
         results = []
         for pid in PROFILES:
             with self.lock(pid):
