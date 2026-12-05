@@ -3,15 +3,15 @@
 Each tool takes a patient the caller already authorized, validates its inputs, records its result in `tool_calls`
 and returns plain data. Eligibility and network checks are separate simulated results; nothing is a real integration.
 """
-from datetime import datetime
-from zoneinfo import ZoneInfo
+from datetime import date, datetime, time, timedelta
 
 from fastapi import HTTPException
 
+from . import clock
 from .access import MEMBERS, relationship
-from .store import encode, now, one, rows, scoped, uid
+from .store import anchor, encode, now, one, rows, scoped, uid
 
-ZONE = ZoneInfo("America/New_York")
+ZONE = clock.ZONE
 PROVIDERS = {
     "prov_rivera": {"name": "Dr. Elena Rivera", "practice": "Riverside Primary Care", "specialty": "Primary care",
                     "provider_ref": "SYN-NPI-1001", "networks": ["synthetic-silver-hmo", "synthetic-ppo"], "record": "rec_r_pcp"},
@@ -22,20 +22,38 @@ PCP = {"raj": "prov_rivera", "maya": "prov_rivera"}
 # A structured stand-in for an insurance card on file. A card does not establish eligibility or network status.
 COVERAGE = {
     "raj": {"plan_id": "synthetic-silver-hmo", "plan_name": "Synthetic Medicare Advantage Silver HMO",
-            "member_ref": "SYN-RP-48213", "coverage_end": "2026-12-31"},
-    "maya": {"plan_id": "synthetic-ppo", "plan_name": "Synthetic Commercial PPO", "member_ref": "SYN-MP-30577", "coverage_end": "2026-12-31"},
-    "sarah": {"plan_id": "synthetic-ppo", "plan_name": "Synthetic Commercial PPO", "member_ref": "SYN-SM-77120", "coverage_end": "2026-12-31"},
+            "member_ref": "SYN-RP-48213"},
+    "maya": {"plan_id": "synthetic-ppo", "plan_name": "Synthetic Commercial PPO", "member_ref": "SYN-MP-30577"},
+    "sarah": {"plan_id": "synthetic-ppo", "plan_name": "Synthetic Commercial PPO", "member_ref": "SYN-SM-77120"},
 }
-SLOTS = [("slot_rv_1", "prov_rivera", "2026-04-16T15:30:00-04:00"), ("slot_rv_2", "prov_rivera", "2026-04-17T09:00:00-04:00"),
-         ("slot_rv_3", "prov_rivera", "2026-04-20T08:30:00-04:00"), ("slot_rv_4", "prov_rivera", "2026-04-22T13:00:00-04:00"),
-         ("slot_ch_1", "prov_chen", "2026-04-15T10:30:00-04:00"), ("slot_ch_2", "prov_chen", "2026-04-15T16:00:00-04:00")]
+# (slot, provider, business days after the anchor date, local time). Openings are always on future weekdays.
+SLOTS = [("slot_rv_1", "prov_rivera", 3, time(15, 30)), ("slot_rv_2", "prov_rivera", 4, time(9)),
+         ("slot_rv_3", "prov_rivera", 5, time(8, 30)), ("slot_rv_4", "prov_rivera", 7, time(13)),
+         ("slot_ch_1", "prov_chen", 2, time(10, 30)), ("slot_ch_2", "prov_chen", 2, time(16))]
 READ_TOOLS = ("get_primary_care_provider", "get_insurance_coverage", "check_eligibility", "check_network",
               "get_scheduling_preferences", "find_appointments")
 
 
-def seed_directory(db):
+def business_day(day, n):
+    while n:
+        day += timedelta(days=1)
+        n -= day.weekday() < 5
+    return day
+
+
+def slots(start):
+    day = clock.local(start).date()
+    return [(sid, provider, datetime.combine(business_day(day, n), at, ZONE).isoformat()) for sid, provider, n, at in SLOTS]
+
+
+def coverage_end(db):
+    """Synthetic cards stay valid through the end of the calendar year that is 90 days past the scenario anchor."""
+    return date((clock.local(anchor(db)) + timedelta(days=90)).year, 12, 31).isoformat()
+
+
+def seed_directory(db, start):
     db.executemany("INSERT INTO providers VALUES (?, 'online')", [(p,) for p in PROVIDERS])
-    db.executemany("INSERT INTO slots VALUES (?,?,?,'open')", SLOTS)
+    db.executemany("INSERT INTO slots VALUES (?,?,?,'open')", slots(start))
 
 
 def label(when):
@@ -77,7 +95,7 @@ def check_eligibility(db, pid, on_date):
     plan = COVERAGE.get(pid)
     if not plan:
         return {"status": "unknown", "reason": "No insurance information on file", "simulated": True}
-    active = on_date <= plan["coverage_end"]
+    active = on_date <= coverage_end(db)
     return {"status": "active" if active else "inactive", "as_of": on_date, "simulated": True}
 
 
@@ -141,7 +159,8 @@ def prepare_request(db, pid, tid, actor, slot_id):
     slot = one(db, "SELECT * FROM slots WHERE id=?", (slot_id,))
     if provider["status"] != "found" or not slot or slot["provider_id"] != provider["provider_id"]:
         raise HTTPException(422, "Choose an appointment option returned for this patient's provider")
-    if slot["status"] != "open" or datetime.fromisoformat(slot["starts_at"]).date().isoformat() > task["due_date"]:
+    if (slot["status"] != "open" or datetime.fromisoformat(slot["starts_at"]).date().isoformat() > task["due_date"]
+            or datetime.fromisoformat(slot["starts_at"]) <= datetime.fromisoformat(now(db))):
         raise HTTPException(409, "That appointment time is no longer available. Check availability again.")
     coverage = get_insurance_coverage(db, pid)
     plan = scoped(db, "plans", pid, task["plan_item_id"])
@@ -172,8 +191,8 @@ def submit_request(db, pid, tid, actor, dial=None):
     if provider["status"] != "online":
         record(db, pid, tid, actor, "submit_appointment_request", {"slot_id": request["slot_id"]}, {"status": "provider_unavailable"})
         raise HTTPException(503, "The simulated provider is unavailable. Nothing was submitted; try again shortly.")
-    slot = one(db, "SELECT status FROM slots WHERE id=?", (request["slot_id"],))
-    if slot["status"] != "open":
+    slot = one(db, "SELECT status, starts_at FROM slots WHERE id=?", (request["slot_id"],))
+    if slot["status"] != "open" or datetime.fromisoformat(slot["starts_at"]) <= datetime.fromisoformat(now(db)):
         db.execute("UPDATE requests SET status='stale' WHERE task_id=?", (tid,))
         raise HTTPException(409, "That appointment time is no longer available. Choose another option and review again.")
     call = dial(request) if dial else None

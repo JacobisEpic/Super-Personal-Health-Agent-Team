@@ -13,10 +13,10 @@ from .access import MEMBERS, mentioned_members, relationship
 from .context import is_negated, retrieve
 from .domain import ChatOutput, ReviewOutput
 from .coordination import coordinate, label, seed_directory
-from .fixtures import fixture, morning_environment, seed, upstream_due
+from .fixtures import fixture, morning, morning_environment, seed, upstream_due
 from .model import ModelFailure, correction
-from .store import (MORNING, PROFILES, add_memory, connect, encode, initialize, insert_event, now,
-                    one, plan_id, profile, scoped, uid, utc, utcnow)
+from .store import (PROFILES, add_memory, anchor, connect, encode, initialize, insert_event, now,
+                    one, plan_id, profile, scoped, set_clock, uid, utc, utcnow)
 from .voice_transport import decide
 from .workflow import EvidenceError, act, apply_confirmation, propose, task_detail
 
@@ -44,7 +44,7 @@ class Service:
                 if missing := [pid for pid in PROFILES if pid not in existing]:
                     seed(db, state["variant"], demo, only=missing)  # A store created before these members existed.
                 if not one(db, "SELECT id FROM providers"):
-                    seed_directory(db)
+                    seed_directory(db, anchor(db))
             db.execute("UPDATE runs SET status='failed',summary='process_interrupted',finished_at=? WHERE status='running'", (utcnow(),))
 
     def lock(self, pid):
@@ -256,9 +256,10 @@ class Service:
 
     def sync(self, review=False):
         """Pull due records from the synthetic upstream feed. Replays are no-ops, so this is safe to repeat."""
-        with connect(self.path) as db:
-            clock = now(db)
-        created = [(e.profile_id, r["event_id"]) for e in upstream_due(clock) if (r := self.ingest(e))["created"]]
+        with self.household():  # A reset in between would otherwise receive records dated for the old scenario.
+            with connect(self.path) as db:
+                clock, start = now(db), anchor(db)
+            created = [(e.profile_id, r["event_id"]) for e in upstream_due(start, clock) if (r := self.ingest(e))["created"]]
         runs = [self.review(pid, "event", "sync") for pid in dict.fromkeys(p for p, _ in created)] if review else []
         return {"clock": clock, "created": [{"profile_id": p, "event_id": i} for p, i in created], "runs": runs}
 
@@ -294,9 +295,10 @@ class Service:
         with self.household():
             with connect(self.path) as db:
                 state = one(db, "SELECT * FROM settings")
-                when = max(MORNING, state["clock"])
-                db.execute("UPDATE settings SET clock=?", (when,))
-                injected = morning_environment(db, MORNING) if state["variant"] != "no_pollen" else []
+                checkpoint = morning(anchor(db))
+                when = max(checkpoint, now(db))
+                set_clock(db, when)
+                injected = morning_environment(db, checkpoint) if state["variant"] != "no_pollen" else []
             return {"clock": when, "injected_event_ids": injected, "runs": self.tick("demo_clock")}
 
     def transition(self, pid, tid, action, client_id, expected_revision=None, actor=None, transport="simulated"):
@@ -319,14 +321,21 @@ class Service:
             if task["state"] != "REQUESTED":
                 raise HTTPException(409, "Approve the simulated request before confirmation")
             zone = ZoneInfo(profile(db, pid)["timezone"])
-            when = (datetime.fromisoformat(now(db)) + timedelta(minutes=1)).isoformat()
-            db.execute("UPDATE settings SET clock=?", (when,))
+            request = one(db, "SELECT * FROM requests WHERE profile_id=? AND task_id=? AND status='submitted'", (pid, tid))
+            current = datetime.fromisoformat(now(db))
+            when = current + timedelta(minutes=1)
+            if request:
+                starts = datetime.fromisoformat(request["starts_at"])
+                if starts <= current:
+                    raise HTTPException(409, "The requested appointment time has already passed")
+                when = min(when, starts)  # The desk confirms before the visit begins.
+            when = when.isoformat()
+            set_clock(db, when)
             date = max(datetime.fromisoformat(task["due_date"]).date(), datetime.fromisoformat(when).astimezone(zone).date() + timedelta(days=1))
             appointment_dt = datetime.combine(date, time(10, 30), zone)
             appointment = appointment_dt.isoformat()
             display_time = f"{appointment_dt.strftime('%B')} {appointment_dt.day} at {appointment_dt.strftime('%I:%M %p %Z').lstrip('0')}"
             text = f"Simulated appointment confirmed for {display_time}."
-            request = one(db, "SELECT * FROM requests WHERE profile_id=? AND task_id=? AND status='submitted'", (pid, tid))
             if request:
                 appointment = request["starts_at"]
                 text = f'Simulated confirmation: {request["shared"]["provider"]} confirmed {request["shared"]["patient"]} for {label(appointment)}.'

@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from . import clock
 from .access import MEMBERS, ACT, VIEW, acting_user, authorize, household_view, relationship
 from .fixtures import pollen
 from .coordination import coordinate, prepare_request, visit_summary
@@ -17,7 +18,7 @@ from .domain import Action, Advance, Approval, ChangedTime, Chat, Confirmation, 
 from .model import ChatGPTModel, LiveModel, MockModel
 from .service import Service
 from .voice_transport import VoiceTransport
-from .store import PROFILES, connect, now, one, profile, rows, scoped
+from .store import PROFILES, anchor, connect, now, one, profile, rows, scoped
 from .workflow import evidence_current, task_detail
 
 STATIC = Path(__file__).parent / "static"
@@ -25,8 +26,10 @@ Limit = Annotated[int, Query(ge=1, le=100)]
 Actor = Annotated[str | None, Depends(acting_user)]
 
 
-def create_app(path=None, provider=None, demo=None, interval=None, auth=None, voice=None):
+def create_app(path=None, provider=None, demo=None, interval=None, auth=None, voice=None, now_source=None):
     # required: every patient route needs X-Acting-User (fail closed). legacy: no header acts as the URL patient.
+    if now_source is not None:
+        clock.use(now_source)  # Process-wide: tests and evaluations pin time here; the default is the system clock.
     auth = auth or os.getenv("HOUSEHOLD_AUTH") or "required"
     if auth not in {"required", "legacy"}:
         raise ValueError("HOUSEHOLD_AUTH must be required or legacy")
@@ -276,7 +279,8 @@ def create_app(path=None, provider=None, demo=None, interval=None, auth=None, vo
     def demo_state():
         require_demo()
         with connect(path) as db:
-            return {**one(db, "SELECT clock, variant,mode FROM settings"), **health()}
+            return {**one(db, "SELECT variant,mode FROM settings"), "clock": now(db), "anchor": anchor(db).isoformat(),
+                    "timezone": clock.TIMEZONE, **health()}
 
     @app.post("/v1/demo/reset")
     def reset(actor: Actor, body: Reset = Reset()):
