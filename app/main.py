@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from .fixtures import pollen
 from .domain import Action, Advance, Chat, Confirmation, Event, Reset, Review
 from .model import LiveModel, MockModel
 from .service import Service
@@ -168,6 +169,13 @@ def create_app(path=None, provider=None, demo=None, interval=None):
     def advance(body: Advance = Advance()):
         require_demo()
         return app.state.service.advance()
+
+    @app.post("/v1/demo/environment/{pid}")
+    def environment(pid: str):
+        require_demo()
+        service = app.state.service
+        with service.lock(pid), connect(path) as db:
+            return service.ingest(pollen(pid, now(db)))
 
     @app.post("/v1/demo/confirm")
     def confirm(body: Confirmation):

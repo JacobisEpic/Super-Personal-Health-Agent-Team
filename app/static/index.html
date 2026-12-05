@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#183c35">
+  <meta name="description" content="A synthetic household care coordination workspace.">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/styles.css">
+  <title>Continuum | Care workspace</title>
+  <script defer src="/static/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="top-inner">
+      <a class="brand" href="#main"><span class="brandmark" aria-hidden="true"></span>Continuum</a>
+      <span class="badge synthetic">Synthetic demo</span>
+      <label class="profile-picker"><span>Household profile</span><select id="profile" aria-label="Household profile" disabled></select></label>
+    </div>
+  </header>
+  <main id="main" class="page">
+    <div class="masthead">
+      <div><h1 id="heading">Care workspace</h1><div class="meta"><span id="model">Connecting</span><span class="divider">/</span><span id="worker">Checking worker</span></div></div>
+      <div class="clock-block"><span class="eyebrow" id="clock-label">Demo clock</span><time id="clock">Loading</time></div>
+    </div>
+    <nav class="mobile-nav" aria-label="Workspace panels">
+      <a href="#companion">Chat</a><a href="#sources">Records</a><a href="#memory-panel">Memory</a><a href="#inbox">Insights</a><a href="#care">Actions</a>
+    </nav>
+    <div id="notice" class="notice" role="status" hidden></div>
+    <div class="workspace">
+      <div class="left-column">
+        <section class="panel" id="sources">
+          <div class="section-title"><h2>Connected records</h2><span class="count" id="record-count"></span></div>
+          <div id="records"></div>
+        </section>
+        <section class="panel" id="timeline-panel">
+          <div class="section-title"><h2>Health timeline</h2></div>
+          <div id="timeline"></div>
+        </section>
+      </div>
+      <div class="middle-column">
+        <section class="panel companion" id="companion">
+          <div class="companion-head"><span class="compass" aria-hidden="true">✳</span><div><h2>Care companion</h2><span class="companion-mode" id="companion-mode">Patient conversation</span></div></div>
+          <div id="messages" aria-label="Conversation"></div>
+          <form id="chat-form">
+            <label class="sr-only" for="message">Message the care companion</label>
+            <textarea id="message" rows="2" maxlength="4000" placeholder="Share a symptom, routine, or question…"></textarea>
+            <div class="composer-actions"><button class="text-btn" type="button" id="example">Use demo message</button><button class="primary" type="submit">Send <span aria-hidden="true">↑</span></button></div>
+          </form>
+        </section>
+        <section class="panel" id="memory-panel"><div class="section-title"><h2>Patient memory</h2><span class="count" id="memory-count"></span></div><div id="memory"></div></section>
+      </div>
+      <div class="right-column">
+        <section class="panel inbox-panel" id="inbox"><div class="section-title"><h2>Agent inbox</h2><span class="count" id="inbox-count"></span></div><div id="insights"></div></section>
+        <section class="panel" id="care"><div class="section-title"><h2>Care actions</h2><span class="count" id="task-count"></span></div><div id="tasks"></div></section>
+        <section class="panel" id="activity-panel"><div class="section-title"><h2>Review activity</h2></div><div id="runs"></div></section>
+      </div>
+    </div>
+    <section class="demo-controls" id="controls" hidden>
+      <div class="section-title"><h2>Demo controls</h2><span class="muted" id="variant-name"></span></div>
+      <div class="control-row">
+        <button class="primary" id="advance">Advance to next morning</button>
+        <button id="review">Run review</button><button id="inject">Inject environment event</button>
+        <form id="reset-form"><label for="variant" class="sr-only">Reset dataset variant</label><select id="variant"><option value="main">Main dataset</option><option value="no_care_plan">No care plan</option><option value="no_pollen">No pollen</option><option value="followup_confirmed">Already confirmed</option></select><button type="submit">Reset dataset</button></form>
+      </div>
+    </section>
+    <footer><span>Fictional records and simulated provider actions.</span><a href="/docs">API documentation ↗</a></footer>
+  </main>
+  <dialog id="source-dialog" aria-labelledby="dialog-title"><div class="dialog-bar"><span class="eyebrow">Source record</span><button id="close-source" aria-label="Close source record">Close</button></div><div id="source-detail"></div></dialog>
+</body>
+</html>

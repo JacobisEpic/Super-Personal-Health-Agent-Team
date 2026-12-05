@@ -7,3 +7,5 @@
 - Agent and API checkpoint passed 18 offline tests, including an independent wall-clock worker, concurrent reviews, source validation, approval, provider confirmation, persistence and all three control variants.
 - Model integration uses a configurable JSON-over-HTTP adapter. Credentials are still unavailable for a live smoke test.
 - Browser verification and teammate handoff remain pending.
+- Headless Chrome passed the reference workflow at 1440 by 940 and 390 by 844, including evidence inspection, reload, profile switching and the approval lifecycle.
+- Visual review found the resolved inbox still displayed its historical recommendation as current. Correcting this before handoff.

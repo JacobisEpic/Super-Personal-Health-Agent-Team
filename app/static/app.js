@@ -1,0 +1,302 @@
+"use strict";
+
+const el = id => document.getElementById(id);
+const state = {profile: "", name: "", generation: 0, request: 0, busy: false, demo: true, previous: {}, sourceRequest: 0};
+const sections = ["records", "timeline", "messages", "memory", "insights", "tasks", "runs"];
+const counts = ["record-count", "memory-count", "inbox-count", "task-count"];
+const stamp = (value, full = false) => new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/New_York", month: "short", day: "numeric",
+  ...(full ? {hour: "numeric", minute: "2-digit", timeZoneName: "short"} : {})
+}).format(new Date(value));
+const pretty = value => value.replaceAll("_", " ");
+const node = (tag, text, cls) => {
+  const n = document.createElement(tag);
+  if (text !== undefined) n.textContent = text;
+  if (cls) n.className = cls;
+  return n;
+};
+const empty = text => node("p", text, "empty");
+const button = (label, handler, cls) => {
+  const b = node("button", label, cls);
+  b.type = "button";
+  b.onclick = handler;
+  return b;
+};
+const label = (text, warm = false) => node("span", text, "label" + (warm ? " warm" : ""));
+const para = text => node("p", text);
+const small = text => node("div", text, "small");
+const details = (title, ...content) => {
+  const d = node("details");
+  d.append(node("summary", title), ...content);
+  return d;
+};
+const humanState = s => ({PROPOSED: "Proposed", REQUESTED: "Request sent", RESOLVED: "Arrangement resolved", DISMISSED: "Dismissed"}[s] || s);
+
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? {cache: "no-store"} : {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(typeof data.detail === "string" ? data.detail : data.detail?.summary || "Request failed (" + res.status + ")");
+  }
+  return res.json();
+}
+
+function notify(text, error = false) {
+  const n = el("notice");
+  n.textContent = text;
+  n.hidden = !text;
+  n.classList.toggle("error", error);
+}
+
+function lockInputs() {
+  document.querySelectorAll("main button, main select, main textarea").forEach(control => {
+    control.disabled = state.busy;
+  });
+}
+
+async function action(job) {
+  if (state.busy) return;
+  const generation = state.generation;
+  state.busy = true;
+  lockInputs();
+  // Keep the profile fixed while a mutation is in flight.
+  el("profile").disabled = true;
+  notify("Working…");
+  try {
+    const result = await job();
+    if (generation === state.generation) notify(result);
+  } catch (e) {
+    if (generation === state.generation) notify(e.message, true);
+  } finally {
+    if (generation === state.generation) {
+      await refresh().catch(e => notify(e.message, true));
+      state.busy = false;
+      lockInputs();
+      el("profile").disabled = false;
+    }
+  }
+}
+
+function sourceChip(id, title = "View source") {
+  return button(title, () => showSource(id), "chip");
+}
+
+async function showSource(id) {
+  const g = state.generation;
+  const seq = ++state.sourceRequest;
+  try {
+    const s = await api("/v1/profiles/" + state.profile + "/sources/" + encodeURIComponent(id));
+    if (g !== state.generation || seq !== state.sourceRequest) return;
+    const heading = node("h2", s.source_name);
+    heading.id = "dialog-title";
+    const d = details("Original event payload", node("pre", JSON.stringify(s.payload, null, 2)));
+    el("source-detail").replaceChildren(heading, small(stamp(s.occurred_at, true) + " · " + pretty(s.event_type)),
+      para(s.payload.text), small("Source ID · " + s.id), small("Imported · " + stamp(s.ingested_at, true)), d);
+    if (!el("source-dialog").open) el("source-dialog").showModal();
+  } catch (e) { if (g === state.generation) notify(e.message, true); }
+}
+
+function renderRecords(timeline) {
+  const sources = timeline.filter(r => r.entry_type === "source" && r.source_type === "ehr");
+  el("record-count").textContent = sources.length;
+  return sources.length ? sources.map(s => {
+    const c = node("article", undefined, "item");
+    c.append(small(stamp(s.occurred_at) + " · " + pretty(s.event_type)), node("h3", s.source_name),
+      para(s.payload.text));
+    for (const p of s.payload.care_plan_items || []) c.append(label("Follow-up due " + p.due_date, true));
+    const link = node("div");
+    link.append(sourceChip(s.id));
+    c.append(link);
+    return c;
+  }) : [empty("No clinical records in this profile.")];
+}
+
+function renderTimeline(data) {
+  const items = data.filter(i => i.entry_type !== "memory");
+  if (!items.length) return [empty("No recorded events.")];
+  return items.slice(0, 8).map(i => {
+    const c = node("article", undefined, "item timeline-item");
+    c.append(small(stamp(i.at, true)), node("h3", i.entry_type === "action" ? pretty(i.event_type.toLowerCase()) : i.source_name));
+    if (i.entry_type === "source") c.append(sourceChip(i.id, pretty(i.event_type)));
+    else c.append(small(i.actor));
+    return c;
+  });
+}
+
+function renderMessages(data) {
+  if (!data.length) return [empty("Start a conversation for this profile.")];
+  return data.map(m => {
+    const c = node("article", undefined, "message " + m.role);
+    c.append(small((m.role === "user" ? state.name : "Care companion") + " · " + stamp(m.created_at)),
+      node("p", m.content, "bubble"));
+    if (m.processing_status === "failed" || m.processing_status === "pending") {
+      c.append(small("Message saved · processing " + m.processing_status), button("Retry processing",
+        () => action(async () => { await postChat(m.content, m.client_id); return "Message processed."; }), "chip"));
+    }
+    if (m.role === "assistant") {
+      for (const id of m.result?.evidence_ids || []) c.append(sourceChip(id));
+    }
+    return c;
+  });
+}
+
+function renderMemory(data) {
+  el("memory-count").textContent = data.length;
+  return data.length ? data.map(f => {
+    const c = node("article", undefined, "item");
+    c.append(label(f.source_type === "patient" ? "Patient reported" : "Clinical record"),
+      small(stamp(f.observed_at) + " · " + pretty(f.category) + (f.supersedes_id ? " · Corrected" : "")),
+      para(f.content), sourceChip(f.source_id));
+    return c;
+  }) : [empty("No active memories.")];
+}
+
+function renderInsights(data) {
+  el("inbox-count").textContent = data.length;
+  return data.length ? data.map(i => {
+    const c = node("article", undefined, "item");
+    c.append(label("Agent inference"), node("h3", i.title), para(i.summary), small(i.uncertainty),
+      para("Next action · " + i.proposed_action), small("Arrangement · " + humanState(i.task_state)));
+    const refs = details("Supporting evidence (" + i.evidence.length + ")");
+    for (const e of i.evidence) {
+      const row = node("div");
+      row.append(sourceChip(e.id, e.source_name), small(pretty(e.role)));
+      refs.append(row);
+    }
+    c.append(refs);
+    return c;
+  }) : [empty("No insights yet. The next review checks this profile’s records and reports.")];
+}
+
+function renderTasks(data) {
+  el("task-count").textContent = data.length;
+  return data.length ? data.map(t => {
+    const c = node("article", undefined, "item task");
+    c.append(label(humanState(t.state), t.state === "PROPOSED"), node("h3", t.title),
+      small("Due " + t.due_date), details("Simulated request draft", para(t.draft)));
+    const row = node("div", undefined, "stack-actions");
+    for (const [route, title] of [["approve", "Approve simulated request"], ["dismiss", "Dismiss"]]) {
+      if (t.state === "PROPOSED") row.append(button(title, () => action(async () => {
+        await api("/v1/profiles/" + state.profile + "/tasks/" + t.id + "/" + route, {client_action_id: route + "-" + t.id});
+        return route === "approve" ? "Approved. A simulated request was recorded." : "Task dismissed.";
+      }), route === "approve" ? "primary" : ""));
+    }
+    if (t.state === "REQUESTED" && state.demo) row.append(button("Simulate provider confirmation", () => action(async () => {
+      await api("/v1/demo/confirm", {profile_id: state.profile, task_id: t.id, client_action_id: "confirm-" + t.id});
+      return "Appointment arrangement resolved.";
+    }), "primary"));
+    if (t.resolution_event_id) c.append(para("Appointment confirmed by the simulated provider. Attendance is unknown."),
+      sourceChip(t.resolution_event_id, "Confirmation record"));
+    if (t.actions.length) c.append(details("Action history", ...t.actions.map(a => para(pretty(a.event_type.toLowerCase()) + " · " + a.actor))));
+    c.append(row);
+    return c;
+  }) : [empty("No care actions have been proposed.")];
+}
+
+function renderRuns(data) {
+  return data.length ? data.slice(0, 8).map(r => {
+    const d = details(pretty(r.trigger_type) + " · " + pretty(r.status),
+      para(r.summary), small("Initiator · " + r.initiator + " | " + r.model_mode.toUpperCase() + " | " + r.latency_ms + " ms"),
+      small("Review time · " + stamp(r.context_time, true)),
+      small("Wall time · " + stamp(r.started_at, true)), small("Sources reviewed · " + r.retrieved_source_ids.join(", ")),
+      small("Tasks written · " + (r.task_ids.join(", ") || "none")));
+    d.className = "row-detail";
+    return d;
+  }) : [empty("No reviews recorded for this profile.")];
+}
+
+async function refresh() {
+  const g = state.generation;
+  const seq = ++state.request;
+  const base = "/v1/profiles/" + state.profile + "/";
+  const [timeline, messages, memory, insights, tasks, runs, system] = await Promise.all([
+    ...["timeline", "messages", "memory", "insights", "tasks", "agent/runs"].map(p => api(base+p)),
+    api(state.demo ? "/v1/demo/state" : "/health")
+  ]);
+  if (g !== state.generation || seq !== state.request) return;
+  for (const [id, items, render] of [
+    ["records",timeline,renderRecords], ["timeline",timeline,renderTimeline], ["messages",messages,renderMessages],
+    ["memory",memory,renderMemory], ["insights",insights,renderInsights], ["tasks",tasks,renderTasks], ["runs",runs,renderRuns]
+  ]) {
+    const signature = JSON.stringify(items);
+    if (state.previous[id] === signature) continue;
+    el(id).replaceChildren(...render(items));
+    state.previous[id] = signature;
+    if (id === "messages") el(id).scrollTop = el(id).scrollHeight;
+  }
+  el("clock").textContent = stamp(system.clock || new Date(), true);
+  el("clock-label").textContent = state.demo ? "Demo clock" : "Local review clock";
+  el("controls").hidden = !state.demo;
+  el("model").textContent = system.llm_mode === "mock" ? "MOCK · scripted model adapter" : "LIVE · " + (system.configured ? "configured model" : "configuration missing");
+  el("worker").textContent = system.worker_error ? "Worker error · " + system.worker_error : system.worker_running ? "Worker running" : "Worker stopped";
+  if (state.demo) el("variant-name").textContent = "Dataset · " + pretty(system.variant);
+  lockInputs();
+}
+
+async function changeProfile() {
+  state.generation++;
+  state.previous = {};
+  state.profile = el("profile").value;
+  state.name = el("profile").selectedOptions[0].textContent;
+  el("heading").textContent = state.name.split(" ")[0] + "’s care workspace";
+  el("message").value = "";
+  sections.forEach(id => el(id).replaceChildren());
+  counts.forEach(id => el(id).textContent = "");
+  if (el("source-dialog").open) el("source-dialog").close();
+  el("source-detail").replaceChildren();
+  notify("");
+  try { await refresh(); } catch (e) { notify(e.message, true); }
+}
+
+const postChat = (message, id) => api("/v1/profiles/" + state.profile + "/chat", {message, client_message_id: id});
+el("profile").onchange = changeProfile;
+el("close-source").onclick = () => el("source-dialog").close();
+el("example").onclick = () => {
+  el("message").value = "Work's been fine, but I woke up coughing twice this week.";
+  el("message").focus();
+};
+el("chat-form").onsubmit = e => {
+  e.preventDefault();
+  const text = el("message").value.trim();
+  if (!text) return;
+  const id = crypto.randomUUID();
+  action(async () => {
+    const reply = await postChat(text, id);
+    el("message").value = "";
+    return reply.extraction_status === "safety_routed" ? reply.reply : "Message saved.";
+  });
+};
+el("advance").onclick = () => action(async () => {
+  const r = await api("/v1/demo/advance", {});
+  return "Demo clock advanced. " + (r.runs.map(run => pretty(run.status)).join(" · ") || "No reviews due.");
+});
+el("review").onclick = () => action(async () => {
+  const r = await api("/v1/profiles/" + state.profile + "/agent/review", {reason: "console"});
+  return "Manual review · " + pretty(r.status) + ". " + r.summary;
+});
+el("inject").onclick = () => action(async () => {
+  const r = await api("/v1/demo/environment/" + state.profile, {});
+  return r.created ? "Simulated environment event imported." : "This environment event is already recorded.";
+});
+el("reset-form").onsubmit = e => {
+  e.preventDefault();
+  action(async () => {
+    await api("/v1/demo/reset", {variant: el("variant").value});
+    el("message").value = "";
+    return "Synthetic dataset reset.";
+  });
+};
+
+async function start() {
+  const [health, profiles] = await Promise.all([api("/health"), api("/v1/profiles")]);
+  state.demo = health.demo_mode;
+  for (const p of profiles) el("profile").add(new Option(p.display_name, p.id));
+  el("profile").disabled = false;
+  await changeProfile();
+  setInterval(() => {
+    if (!state.busy && !document.hidden) refresh().catch(e => notify(e.message, true));
+  }, 2500);
+}
+start().catch(e => notify(e.message, true));
