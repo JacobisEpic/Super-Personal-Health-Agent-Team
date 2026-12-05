@@ -76,7 +76,7 @@ The urgent route directs someone reporting severe breathing difficulty toward im
 ## Deployment boundary
 
 This local system trusts its synthetic ingestion adapters. The acting user is a simulated `X-Acting-User` header checked against a fixed synthetic permission matrix in `app/access.py`; it is not authentication.
-Unauthorized requests fail before retrieval, so restricted records never enter model context. Chat requests that name another household member are refused or redirected without a model call; this name and relationship-word matching is deliberately simple and can over-refuse.
+Unauthorized requests fail before retrieval, so restricted records never enter model context. Chat messages that name another household member and ask about them, use a possessive, or mention health or scheduling are refused or redirected without a model call. A passing mention ("I went running with Daniel") is answered, but nothing is extracted into memory and no appointment coordination starts for the open profile. The matching is a deliberately simple word heuristic and errs toward redirecting.
 A real deployment would require identity, consent and revocation, least-privilege access, protected transport and storage, retention and deletion policies, restricted audit access, model data agreements, clinical oversight and legal review.
 
 ## STAR release components
