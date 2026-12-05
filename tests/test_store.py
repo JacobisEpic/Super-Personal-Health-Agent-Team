@@ -10,7 +10,7 @@ def test_seed_and_immutable_replay(tmp_path):
     initialize(path)
     with connect(path) as db:
         seed(db)
-        assert len(rows(db, "SELECT * FROM profiles")) == 2
+        assert len(rows(db, "SELECT * FROM profiles")) == 4
         assert not rows(db, "SELECT * FROM insights")
         event = fixture("daniel", "abc", "ehr", "Clinic C", "clinical_fact", "2026-04-12T12:00:00Z", "Synthetic record")
         source, created = insert_event(db, event)

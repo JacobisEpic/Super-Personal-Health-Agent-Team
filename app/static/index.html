@@ -15,7 +15,8 @@
     <div class="top-inner">
       <a class="brand" href="#main"><span class="brandmark" aria-hidden="true"></span>Continuum</a>
       <span class="badge synthetic">Synthetic demo</span>
-      <label class="profile-picker"><span>Household profile</span><select id="profile" aria-label="Household profile" disabled></select></label>
+      <label class="profile-picker"><span>Acting as</span><select id="actor" aria-label="Acting user (simulated)" disabled></select></label>
+      <label class="profile-picker next"><span>Patient profile</span><select id="profile" aria-label="Household profile" disabled></select></label>
     </div>
   </header>
   <main id="main" class="page">
@@ -26,6 +27,7 @@
     <nav class="mobile-nav" aria-label="Workspace panels">
       <a href="#companion">Chat</a><a href="#sources">Records</a><a href="#memory-panel">Memory</a><a href="#inbox">Insights</a><a href="#care">Actions</a>
     </nav>
+    <div id="access" class="access-strip" aria-label="Household permissions"></div>
     <div id="notice" class="notice" role="status" hidden></div>
     <div class="workspace">
       <div class="left-column">

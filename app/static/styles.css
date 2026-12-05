@@ -134,3 +134,13 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .77rem; backgro
   .profile-picker { flex-basis: 100%; }
   .profile-picker > span { display: inline; }
 }
+
+/* Household permissions (STAR palette) */
+.profile-picker.next { margin-left: 0; }
+.access-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 0 14px; padding: 9px 12px; background: #E8F0E9; border: 1px solid #c5d8c9; border-radius: 10px; font-size: .8rem; color: #2D5A45; }
+.access-strip:empty { display: none; }
+.access-role { font-weight: 700; margin-right: 6px; }
+.access-title { color: var(--muted); }
+.access-chip { border-radius: 999px; padding: 2px 9px; font-weight: 650; }
+.access-chip.allowed { background: #2D5A45; color: white; }
+.access-chip.restricted { background: white; color: #8a3b2e; border: 1px dashed #c9897d; text-decoration: line-through; }

@@ -1,9 +1,10 @@
 from datetime import UTC, datetime, timedelta
 
+from .access import MEMBERS
 from .domain import Event
 from .store import MORNING, START, add_memory, encode, insert_event, one
 
-PROFILE_DATA = [("sarah", "Sarah Morgan"), ("daniel", "Daniel Morgan")]
+PROFILE_DATA = [(pid, member["display_name"]) for pid, member in MEMBERS.items()]
 
 
 def fixture(pid, sid, source, name, kind, when, text, **payload):
@@ -41,6 +42,16 @@ def seed(db, variant="main", demo=True):
                 "2026-04-10T11:00:00-04:00", "Routine primary care visit. No follow-up confirmation in this snapshot."),
         fixture("daniel", "rec_b_wellness", "ehr", "Family medicine clinic", "clinical_encounter",
                 "2026-04-09T10:00:00-04:00", "Annual wellness visit. Discussed regular physical activity."),
+        fixture("emma", "rec_c_wellchild", "ehr", "Pediatric clinic", "clinical_encounter",
+                "2026-03-30T15:00:00-04:00", "Well-child visit. Growth on track and immunizations up to date."),
+        fixture("ruth", "rec_d_cardiology", "ehr", "Cardiology clinic", "clinical_fact",
+                "2026-04-02T09:30:00-04:00", "Hypertension managed with lisinopril. Check blood pressure at home weekly."),
+        fixture("ruth", "wear_d_sleep", "wearable", "Oura Ring", "wearable_observation", "2026-04-13T07:00:00-04:00",
+                "Oura Ring recorded 6.1 hours of sleep last night.", device_id="oura-ruth",
+                observation_type="sleep_duration", value=6.1, unit="h"),
+        fixture("ruth", "wear_d_heart", "wearable", "Apple Watch", "wearable_observation", "2026-04-13T08:00:00-04:00",
+                "Apple Watch recorded a resting heart rate of 64 bpm this morning.", device_id="apple-watch-ruth",
+                observation_type="resting_heart_rate", value=64, unit="bpm"),
     ]
     if variant != "no_care_plan":
         events.append(fixture("sarah", "rec_a_discharge", "ehr", "Hospital B / Emergency", "care_plan",
@@ -51,7 +62,9 @@ def seed(db, variant="main", demo=True):
     for event in events:
         insert_event(db, event, event.external_id)
     for pid, sid, text in [("sarah", "msg_a_run", "I've started running outside most mornings lately."),
-                           ("daniel", "msg_b_read", "I read a book every evening before bed.")]:
+                           ("daniel", "msg_b_read", "I read a book every evening before bed."),
+                           ("emma", "msg_c_soccer", "I play soccer after school on Tuesdays."),
+                           ("ruth", "msg_d_walk", "I walk around the block after lunch most days.")]:
         ev = fixture(pid, sid, "patient", "Patient conversation", "patient_observation", "2026-04-11T18:00:00-04:00", text)
         source, _ = insert_event(db, ev, sid)
         mid = add_memory(db, pid, source, "semantic", "routine", "regular_activity", text, {"extraction": "seeded"}, mid="mem_"+sid)

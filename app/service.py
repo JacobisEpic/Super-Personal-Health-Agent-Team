@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 from pydantic import ValidationError
 
+from .access import MEMBERS, mentioned_members, relationship
 from .context import retrieve
 from .domain import ChatOutput, ReviewOutput
 from .fixtures import fixture, morning_environment, seed
@@ -18,6 +19,9 @@ from .workflow import EvidenceError, act, apply_confirmation, propose, task_deta
 
 URGENT = re.compile(r"\b(can(?:not|'t|’t) breathe|struggling to breathe|gasping for (?:air|breath)|"
                     r"severe (?:difficulty breathing|trouble breathing|shortness of breath|chest pain)|can barely breathe)\b", re.I)
+REFUSAL = ("I can't share or look up health information about {names}. They haven't given you access to "
+           "their records, and I haven't opened them.")
+REDIRECT = "You have access to {names}. Select their profile to ask about them, so answers stay tied to the right record."
 SAFETY_REPLY = "If you are having severe trouble breathing or another medical emergency now, call 911 or your local emergency number immediately."
 
 
@@ -71,7 +75,9 @@ class Service:
                     for item in event.payload.care_plan_items}, "review_status":
                     ("next_scheduled_review" if self.demo else "queued") if created else "replayed"}
 
-    def chat(self, pid, body):
+    def chat(self, pid, body, actor=None):
+        """The caller has already authorized actor for pid. Requests about anyone else stop before retrieval."""
+        actor = actor or pid
         with self.lock(pid):
             with connect(self.path) as db:
                 profile(db, pid)
@@ -83,7 +89,11 @@ class Service:
                         return msg["result"]
                     source = scoped(db, "sources", pid, msg["source_id"])
                 else:
-                    event = fixture(pid, uid("chat"), "patient", "Patient conversation", "patient_observation", now(db), body.message)
+                    others = sorted(mentioned_members(actor, body.message) - {pid})
+                    if others and not URGENT.search(body.message):
+                        return self.decline(db, pid, actor, body, others)
+                    name = "Patient conversation" if actor == pid else f"Caregiver conversation ({MEMBERS[actor]['display_name']})"
+                    event = fixture(pid, uid("chat"), "patient", name, "patient_observation", now(db), body.message)
                     source, _ = insert_event(db, event)
                     db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,NULL)", (source["id"], pid, "user",
                                body.message, now(db), source["id"], body.client_message_id, "pending"))
@@ -127,7 +137,7 @@ class Service:
                     if mids:
                         db.execute("UPDATE profiles SET dirty=1 WHERE id=?", (pid,))
                     result = {"message_id": source["id"], "reply": reply, "evidence_ids": evidence,
-                              "extracted_memory_ids": mids, "extraction_status": status}
+                              "extracted_memory_ids": mids, "extraction_status": status, "acting_user": actor}
                     db.execute("UPDATE messages SET result=?,processing_status=? WHERE profile_id=? AND id=?",
                                (encode(result), status, pid, source["id"]))
                     db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,?)", (uid("reply"), pid, "assistant", reply,
@@ -137,6 +147,20 @@ class Service:
                 with connect(self.path) as db:
                     db.execute("UPDATE messages SET processing_status='failed' WHERE profile_id=? AND id=?", (pid, source["id"]))
                 raise HTTPException(503, "Model processing failed. Your message is saved. Retry with the same client_message_id.") from exc
+
+    @staticmethod
+    def decline(db, pid, actor, body, others):
+        """Answer without retrieving any patient context or calling the model. Nothing is saved as memory."""
+        denied = [o for o in others if relationship(actor, o) is None]
+        names = " and ".join(MEMBERS[o]["display_name"] for o in (denied or others))
+        reply, status = (REFUSAL, "access_refused") if denied else (REDIRECT, "profile_redirect")
+        result = {"message_id": uid("msg"), "reply": reply.format(names=names), "evidence_ids": [],
+                  "extracted_memory_ids": [], "extraction_status": status, "acting_user": actor}
+        db.execute("INSERT INTO messages VALUES (?,?,?,?,?,NULL,?,?,?)", (result["message_id"], pid, "user", body.message,
+                   now(db), body.client_message_id, status, encode(result)))
+        db.execute("INSERT INTO messages VALUES (?,?,?,?,?,NULL,?,?,?)", (uid("reply"), pid, "assistant", result["reply"],
+                   now(db), body.client_message_id, status, encode(result)))
+        return result
 
     @staticmethod
     def render_reply(output, context, mids):

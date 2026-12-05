@@ -1,7 +1,7 @@
 "use strict";
 
 const el = id => document.getElementById(id);
-const state = {profile: "", name: "", generation: 0, request: 0, busy: false, demo: true, previous: {}, sourceRequest: 0, draft: null, polling: false};
+const state = {actor: "", names: {}, profile: "", name: "", generation: 0, request: 0, busy: false, demo: true, previous: {}, sourceRequest: 0, draft: null, polling: false};
 const sections = ["records", "timeline", "messages", "memory", "insights", "tasks", "runs"];
 const counts = ["record-count", "memory-count", "inbox-count", "task-count"];
 const stamp = (value, full = false) => new Intl.DateTimeFormat("en-US", {
@@ -33,8 +33,9 @@ const details = (title, ...content) => {
 const humanState = s => ({PROPOSED: "Proposed", REQUESTED: "Request sent", RESOLVED: "Arrangement resolved", DISMISSED: "Dismissed"}[s] || s);
 
 async function api(path, body) {
-  const res = await fetch(path, body === undefined ? {cache: "no-store"} : {
-    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
+  const headers = state.actor ? {"X-Acting-User": state.actor} : {};
+  const res = await fetch(path, body === undefined ? {cache: "no-store", headers} : {
+    method: "POST", headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify(body)
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
@@ -62,7 +63,7 @@ async function action(job) {
   state.busy = true;
   lockInputs();
   // Keep the profile fixed while a mutation is in flight.
-  el("profile").disabled = true;
+  el("profile").disabled = el("actor").disabled = true;
   notify("Working…");
   try {
     const result = await job();
@@ -74,7 +75,7 @@ async function action(job) {
       await refresh().catch(e => notify(e.message, true));
       state.busy = false;
       lockInputs();
-      el("profile").disabled = false;
+      el("profile").disabled = el("actor").disabled = false;
     }
   }
 }
@@ -128,7 +129,8 @@ function renderMessages(data) {
   if (!data.length) return [empty("Start a conversation for this profile.")];
   return data.map(m => {
     const c = node("article", undefined, "message " + m.role);
-    c.append(small((m.role === "user" ? state.name : "Care companion") + " · " + stamp(m.created_at)),
+    const author = m.role === "user" ? (state.names[m.result?.acting_user] || state.name) : "Care companion";
+    c.append(small(author + " · " + stamp(m.created_at)),
       node("p", m.content, "bubble"));
     if (m.processing_status === "failed" || m.processing_status === "pending") {
       c.append(small("Message saved · processing " + m.processing_status), button("Retry processing",
@@ -259,8 +261,31 @@ async function changeProfile() {
   try { await refresh(); } catch (e) { notify(e.message, true); }
 }
 
+async function changeActor() {
+  state.actor = el("actor").value;
+  const view = await api("/v1/household");
+  const me = view.acting_user;
+  state.names = Object.fromEntries(view.profiles.map(p => [p.id, p.display_name]));
+  const allowed = view.profiles.filter(p => p.access === "allowed");
+  const restricted = view.profiles.filter(p => p.access === "restricted");
+  el("profile").replaceChildren(...view.profiles.map(p => {
+    const o = new Option(p.display_name + (p.access === "restricted" ? " · restricted" : p.relationship === "self" ? " · you" : ""), p.id);
+    o.disabled = p.access === "restricted";
+    return o;
+  }));
+  el("profile").value = me.id;
+  const chip = (p, cls) => node("span", p.display_name.split(" ")[0] + (p.relationship && p.relationship !== "self" ? " (" + pretty(p.relationship) + ")" : ""), "access-chip " + cls);
+  el("access").replaceChildren(
+    node("span", "Acting as " + me.display_name + " · " + pretty(me.role).replace(/\b\w/g, c => c.toUpperCase()), "access-role"),
+    node("span", "AI may access:", "access-title"), ...allowed.map(p => chip(p, "allowed")),
+    ...(restricted.length ? [node("span", "Restricted:", "access-title"), ...restricted.map(p => chip(p, "restricted"))] : []));
+  el("access").title = me.role_description;
+  await changeProfile();
+}
+
 const postChat = (message, id) => api("/v1/profiles/" + state.profile + "/chat", {message, client_message_id: id});
 el("profile").onchange = changeProfile;
+el("actor").onchange = () => changeActor().catch(e => notify(e.message, true));
 el("close-source").onclick = () => el("source-dialog").close();
 el("example").onclick = () => {
   el("message").value = "Work's been fine, but I woke up coughing twice this week.";
@@ -276,7 +301,7 @@ el("chat-form").onsubmit = e => {
     const reply = await postChat(text, id);
     state.draft = null;
     el("message").value = "";
-    return reply.extraction_status === "safety_routed" ? reply.reply : "Message saved.";
+    return ["safety_routed", "access_refused", "profile_redirect"].includes(reply.extraction_status) ? reply.reply : "Message saved.";
   });
 };
 el("advance").onclick = () => action(async () => {
@@ -304,9 +329,9 @@ el("reset-form").onsubmit = e => {
 async function start() {
   const [health, profiles] = await Promise.all([api("/health"), api("/v1/profiles")]);
   state.demo = health.demo_mode;
-  for (const p of profiles) el("profile").add(new Option(p.display_name, p.id));
-  el("profile").disabled = false;
-  await changeProfile();
+  for (const p of profiles) el("actor").add(new Option(p.display_name, p.id));
+  el("profile").disabled = el("actor").disabled = false;
+  await changeActor();
   setInterval(() => {
     if (state.busy || state.polling || document.hidden) return;
     const generation = state.generation;

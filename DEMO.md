@@ -12,7 +12,7 @@ The clock should read April 13 at 5 p.m. Eastern, with three clinical records an
 | 0:55-1:30 | Open **Demo controls** and choose **Advance to next morning**. The clock moves to April 14 at 8 a.m. A synthetic regional event arrives and the scheduler runs without a health question. |
 | 1:30-1:55 | Open **Supporting evidence** in the inbox. Inspect the clinician instruction and patient report. The mock scenario also includes tree pollen, sensitivity and outdoor activity as possible context. |
 | 1:55-2:20 | Inspect the draft under **Care actions**, choose **Approve simulated request**, then **Simulate provider confirmation**. The audit shows approved, requested, confirmed and resolved. Open **Confirmation record** to see the appointment. |
-| 2:20-2:40 | Choose **Run review** and verify one arrangement remains resolved. Switch to Daniel to see his wellness visit and evening reading routine, with no Sarah chat or task. |
+| 2:20-2:40 | Choose **Run review** and verify one arrangement remains resolved. Switch **Acting as** to Daniel to see his wellness visit and evening reading routine, with no Sarah chat or task. |
 | 2:40-3:00 | Switch back to Sarah and open **Review activity**. Show the scheduled trigger, demo-clock initiator, model mode and evidence IDs. |
 
 The confirmation satisfies the obligation to arrange a visit.
