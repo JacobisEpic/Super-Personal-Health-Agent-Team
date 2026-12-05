@@ -87,7 +87,12 @@ def run_login(tmp_path, callback, tokens, existing=None, timeout=5):
         seen.update(params)
         auth.NONCE_FOR_TEST = params["nonce"]
         query = callback(params)
-        threading.Thread(target=lambda: urlopen(params["redirect_uri"] + "?" + query, timeout=5).read(), daemon=True).start()
+        def deliver():
+            try:
+                urlopen(params["redirect_uri"] + "?" + query, timeout=5).read()
+            except HTTPError as exc:
+                seen["callback_status"] = exc.code
+        threading.Thread(target=deliver, daemon=True).start()
     return store, http, seen, (lambda: auth.login(store, browser, port=0, timeout=timeout, http=http))
 
 
@@ -270,3 +275,11 @@ def test_llm_mode_chatgpt_selects_adapter(tmp_path, monkeypatch):
     with TestClient(create_app(tmp_path / "demo.db", demo=True)) as c:
         health = c.get("/health").json()
         assert health["llm_mode"] == "chatgpt" and health["configured"] is False
+
+
+def test_rejected_client_registers_again_on_next_login(tmp_path):
+    store = auth.CredentialStore(tmp_path, http=Http(refresh=(401, {"error": "invalid_client"}, None)))
+    store.save(record())
+    with pytest.raises(auth.ChatGPTAuthError) as exc:
+        store.access_token()
+    assert exc.value.code == "invalid_client" and "client_id" not in store.load()
