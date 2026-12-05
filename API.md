@@ -67,7 +67,7 @@ The matrix lives in `app/access.py` (`MEMBERS`, `GRANTS`, `relationship`). Accou
 Authorization runs before any retrieval for every `P/...` route, `/v1/demo/environment/{profile_id}` and `/v1/demo/confirm`.
 Chat additionally checks whether the message names another member (first name or a relationship word such as "Mom").
 If so, it replies without retrieving context or calling the model: `extraction_status` is `access_refused` when the acting user lacks access, or `profile_redirect` when they have access and should select that profile.
-Chat results include `acting_user`. A caregiver's message is stored under the patient as `Caregiver conversation (<name>)`.
+Chat results include `acting_user`. A caregiver's message is stored under the patient as `Caregiver conversation (<name>)` and is never extracted into patient-reported memory.
 Background and scheduled reviews run as the agent within one patient's own context; their insights are readable only through the authorized routes above.
 `POST /v1/events` remains a trusted synthetic ingestion adapter and is not scoped to an acting user.
 

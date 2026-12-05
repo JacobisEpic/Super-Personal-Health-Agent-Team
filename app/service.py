@@ -120,7 +120,8 @@ class Service:
                             evidence = [p["source_id"] for p in context["plans"] if p["id"] in plan_ids]
                             evidence.extend(t["resolution_event_id"] for t in context["tasks"] if t["resolution_event_id"])
                         seen = set()
-                        for fact in output.facts:
+                        # Only the patient's own words become patient-reported memory, never a caregiver's.
+                        for fact in output.facts if actor == pid else []:
                             if fact.source_excerpt not in body.message or any(
                                 part and part.lower() not in fact.source_excerpt.lower()
                                 for part in (fact.frequency, fact.time_window)

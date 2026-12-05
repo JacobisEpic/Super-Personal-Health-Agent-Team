@@ -155,3 +155,9 @@ def test_synthetic_wearable_ingestion(c):
     ehr = fixture("daniel", "bad-value", "ehr", "Clinic", "clinical_fact", "2026-04-12T12:00:00Z", "x").model_dump(mode="json")
     ehr["payload"]["value"] = 1
     assert c.post("/v1/events", json=ehr).status_code == 422
+
+
+def test_caregiver_first_person_report_is_not_patient_memory(c):
+    reply = say(c, "ruth", "sarah", "I woke up coughing twice this week.", "caregiver-cough").json()
+    assert not reply["extracted_memory_ids"] and reply["acting_user"] == "sarah"
+    assert not c.get("/v1/profiles/ruth/memory?kind=episodic", headers=as_user("ruth")).json()[-1]["category"] == "symptom"
