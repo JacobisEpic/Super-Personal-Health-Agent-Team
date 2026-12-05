@@ -321,14 +321,21 @@ class Service:
             if task["state"] != "REQUESTED":
                 raise HTTPException(409, "Approve the simulated request before confirmation")
             zone = ZoneInfo(profile(db, pid)["timezone"])
-            when = (datetime.fromisoformat(now(db)) + timedelta(minutes=1)).isoformat()
+            request = one(db, "SELECT * FROM requests WHERE profile_id=? AND task_id=? AND status='submitted'", (pid, tid))
+            current = datetime.fromisoformat(now(db))
+            when = current + timedelta(minutes=1)
+            if request:
+                starts = datetime.fromisoformat(request["starts_at"])
+                if starts <= current:
+                    raise HTTPException(409, "The requested appointment time has already passed")
+                when = min(when, starts)  # The desk confirms before the visit begins.
+            when = when.isoformat()
             set_clock(db, when)
             date = max(datetime.fromisoformat(task["due_date"]).date(), datetime.fromisoformat(when).astimezone(zone).date() + timedelta(days=1))
             appointment_dt = datetime.combine(date, time(10, 30), zone)
             appointment = appointment_dt.isoformat()
             display_time = f"{appointment_dt.strftime('%B')} {appointment_dt.day} at {appointment_dt.strftime('%I:%M %p %Z').lstrip('0')}"
             text = f"Simulated appointment confirmed for {display_time}."
-            request = one(db, "SELECT * FROM requests WHERE profile_id=? AND task_id=? AND status='submitted'", (pid, tid))
             if request:
                 appointment = request["starts_at"]
                 text = f'Simulated confirmation: {request["shared"]["provider"]} confirmed {request["shared"]["patient"]} for {label(appointment)}.'

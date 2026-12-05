@@ -132,3 +132,15 @@ def test_repeated_pollen_injection_within_a_minute_is_a_replay(c, today):
     again = c.post("/v1/demo/environment/raj", headers=MAYA)
     assert first.json()["created"] and again.status_code == 200 and not again.json()["created"]
     assert again.json()["event_id"] == first.json()["event_id"]
+
+
+@pytest.mark.parametrize("before, status", [(30, "RESOLVED"), (0, 409)])
+def test_simulated_confirmation_in_the_final_minute_before_the_visit(c, today, before, status):
+    task, found = options(c)
+    slot = next(o for o in found if o["slot_id"] == "slot_rv_2")
+    chosen = c.post(f"{B}/tasks/{task['id']}/request", headers=MAYA, json={"slot_id": "slot_rv_2"}).json()["task"]
+    approve(c, chosen, None).raise_for_status()
+    today.at = datetime.fromisoformat(slot["starts_at"]) - (datetime.fromisoformat(state(c)["clock"]) - today.at)
+    today.advance(seconds=-before)
+    done = c.post("/v1/demo/confirm", headers=MAYA, json={"client_action_id": "conf", "profile_id": "raj", "task_id": task["id"]})
+    assert (done.json()["state"] if status == "RESOLVED" else done.status_code) == status
