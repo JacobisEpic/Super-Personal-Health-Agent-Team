@@ -1,0 +1,230 @@
+from contextlib import ExitStack, contextmanager
+from datetime import UTC, datetime, time, timedelta
+import re
+from threading import RLock
+from time import monotonic
+from zoneinfo import ZoneInfo
+
+from fastapi import HTTPException
+from pydantic import ValidationError
+
+from .context import retrieve
+from .domain import ChatOutput, ReviewOutput
+from .fixtures import fixture, pollen, seed
+from .model import ModelFailure, correction
+from .store import (MORNING, PROFILES, add_memory, connect, encode, initialize, insert_event, now,
+                    one, profile, rows, scoped, uid, utc, utcnow)
+from .workflow import EvidenceError, act, apply_confirmation, propose, task_detail
+
+URGENT = re.compile(r"\b(can(?:not|'t|’t) breathe|struggling to breathe|gasping for (?:air|breath)|"
+                    r"severe (?:difficulty breathing|shortness of breath|chest pain)|can barely breathe)\b", re.I)
+SAFETY_REPLY = "If you are having severe trouble breathing or another medical emergency now, call 911 or your local emergency number immediately."
+
+
+class Service:
+    def __init__(self, path, model, demo=True):
+        self.path, self.model, self.demo = path, model, demo
+        self.locks = {pid: RLock() for pid in PROFILES}
+        initialize(path)
+        with connect(path) as db:
+            state = one(db, "SELECT * FROM settings")
+            if not state:
+                seed(db, demo=demo)
+            elif (state["mode"] == "demo") != demo:
+                raise RuntimeError("Demo and wall-clock modes require separate databases")
+            db.execute("UPDATE runs SET status='failed',summary='process_interrupted',finished_at=? WHERE status='running'", (utcnow(),))
+
+    def lock(self, pid):
+        if pid not in self.locks:
+            raise HTTPException(404, "Unknown profile")
+        return self.locks[pid]
+
+    @contextmanager
+    def household(self):
+        with ExitStack() as stack:
+            for lock in self.locks.values():
+                stack.enter_context(lock)
+            yield
+
+    def reset(self, variant):
+        with self.household(), connect(self.path) as db:
+            seed(db, variant)
+            return {"status": "reset", "profile_ids": list(PROFILES), "clock": now(db), "variant": variant}
+
+    def ingest(self, event):
+        pid = event.profile_id
+        with self.lock(pid), connect(self.path) as db:
+            source, created = insert_event(db, event)
+            if created:
+                if event.event_type == "provider_confirmation":
+                    apply_confirmation(db, source)
+                elif event.event_type == "memory_correction":
+                    prev = scoped(db, "memory", pid, event.payload.correction_of)
+                    add_memory(db, pid, source, prev["kind"], prev["category"], prev["canonical_key"],
+                               event.payload.text, {}, prev["id"])
+                elif event.event_type == "patient_observation":
+                    add_memory(db, pid, source, "episodic", "observation", source["id"], event.payload.text, {})
+            return {"event_id": source["id"], "created": created, "review_status":
+                    ("next_scheduled_review" if self.demo else "queued") if created else "replayed"}
+
+    def chat(self, pid, body):
+        with self.lock(pid):
+            with connect(self.path) as db:
+                profile(db, pid)
+                msg = one(db, "SELECT * FROM messages WHERE profile_id=? AND client_id=? AND role='user'", (pid, body.client_message_id))
+                if msg:
+                    if msg["content"] != body.message:
+                        raise HTTPException(409, "Conflicting message replay")
+                    if msg["result"]:
+                        return msg["result"]
+                    source = scoped(db, "sources", pid, msg["source_id"])
+                else:
+                    event = fixture(pid, uid("chat"), "patient", "Patient conversation", "patient_observation", now(db), body.message)
+                    source, _ = insert_event(db, event)
+                    db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,NULL)", (source["id"], pid, "user",
+                               body.message, now(db), source["id"], body.client_message_id, "pending"))
+                context = retrieve(db, pid)
+            try:
+                with connect(self.path) as db:
+                    mids, evidence = [], []
+                    if URGENT.search(body.message):
+                        reply, status = SAFETY_REPLY, "safety_routed"
+                    else:
+                        output = ChatOutput.model_validate(self.model.chat(body.message, context))
+                        evidence = output.reply_evidence_ids
+                        if any(sid not in context["sources"] for sid in evidence):
+                            raise EvidenceError("reply_evidence_outside_context")
+                        seen = set()
+                        for fact in output.facts:
+                            if fact.source_excerpt not in body.message or any(
+                                part and part.lower() not in fact.source_excerpt.lower()
+                                for part in (fact.frequency, fact.time_window)
+                            ) or fact.canonical_key in seen:
+                                raise EvidenceError("unsupported_extraction")
+                            seen.add(fact.canonical_key)
+                            if fact.correction_of and (not correction(body.message) or not any(
+                                f["id"] == fact.correction_of and f["canonical_key"] == fact.canonical_key
+                                and f["kind"] == fact.kind and f["category"] == fact.category for f in context["facts"]
+                            )):
+                                raise EvidenceError("invalid_correction")
+                            if correction(body.message) and not fact.correction_of:
+                                raise EvidenceError("unmatched_correction")
+                            mids.append(add_memory(db, pid, source, fact.kind, fact.category, fact.canonical_key,
+                                        fact.source_excerpt, {"frequency": fact.frequency,"time_window": fact.time_window}, fact.correction_of))
+                        reply = self.render_reply(output, context, mids)
+                        status = "processed"
+                    result = {"message_id": source["id"], "reply": reply, "evidence_ids": evidence,
+                              "extracted_memory_ids": mids, "extraction_status": status}
+                    db.execute("UPDATE messages SET result=?,processing_status=? WHERE profile_id=? AND id=?",
+                               (encode(result), status, pid, source["id"]))
+                    db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,?)", (uid("reply"), pid, "assistant", reply,
+                               now(db), source["id"], body.client_message_id, status, encode(result)))
+                    return result
+            except (ModelFailure, EvidenceError, HTTPException, ValidationError) as exc:
+                with connect(self.path) as db:
+                    db.execute("UPDATE messages SET processing_status='failed' WHERE profile_id=? AND id=?", (pid, source["id"]))
+                raise HTTPException(503, "Model processing failed. Your message is saved. Retry with the same client_message_id.") from exc
+
+    @staticmethod
+    def render_reply(output, context, mids):
+        if output.reply == "recall" and output.reply_evidence_ids:
+            return "\n".join(f'{context["sources"][i]["name"]} recorded: “{context["sources"][i]["text"]}”'
+                             for i in output.reply_evidence_ids)
+        if output.reply == "care_status" and context["tasks"]:
+            return "\n".join(f'Follow-up arrangement due {t["due_date"]}: {t["state"].lower()}.'
+                             for t in context["tasks"])
+        if mids:
+            return "I saved your report in your patient memory. You can inspect its source below."
+        if output.reply in {"unknown", "recall", "care_status"}:
+            return "I could not find that information in your available records."
+        return "I saved your message in this conversation."
+
+    def review(self, pid, trigger="manual", initiator="console"):
+        with self.lock(pid):
+            started = monotonic()
+            rid = uid("run")
+            with connect(self.path) as db:
+                context = retrieve(db, pid)
+                db.execute("INSERT INTO runs VALUES (?,?,?,?,?,NULL,?,?,?,?,?,?,?,NULL)", (rid, pid, trigger,
+                           initiator, utcnow(), context["as_of"], "running", self.model.mode,
+                           encode(sorted(context["sources"])), "Retrieving and reviewing evidence", "[]", "[]"))
+            ids, tids = [], []
+            try:
+                output = ReviewOutput.model_validate(self.model.review(context))
+                with connect(self.path) as db:
+                    for candidate in output.candidates:
+                        changed = propose(db, pid, rid, candidate, context)
+                        if changed:
+                            ids.append(changed[0])
+                            tids.append(changed[1])
+                status = "accepted" if ids else "no_op"
+                summary = "Validated cited records and saved care action" if ids else "No new supported care action"
+            except (ModelFailure, ValidationError, EvidenceError) as exc:
+                status = "failed" if isinstance(exc, ModelFailure) else "rejected"
+                summary = "model_unavailable_or_invalid" if status == "failed" else (
+                    str(exc) if isinstance(exc, EvidenceError) else "invalid_proposal_schema")
+                ids, tids = [], []
+            with connect(self.path) as db:
+                db.execute("""UPDATE runs SET status=?,summary=?,finished_at=?,latency_ms=?,insight_ids=?,task_ids=?
+                              WHERE profile_id=? AND id=?""", (status, summary, utcnow(), round((monotonic()-started)*1000),
+                                                               encode(ids), encode(tids), pid, rid))
+            return {"run_id": rid, "status": status, "summary": summary, "insight_ids": ids, "task_ids": tids}
+
+    def tick(self, initiator="worker"):
+        results = []
+        for pid in PROFILES:
+            with self.lock(pid):
+                with connect(self.path) as db:
+                    person = profile(db, pid)
+                    current = now(db)
+                    due = current >= person["next_review"]
+                    if not due and (self.demo or not person["dirty"]):
+                        continue
+                result = self.review(pid, "scheduled" if due else "event", initiator)
+                with connect(self.path) as db:
+                    if due:
+                        zone = ZoneInfo(person["timezone"])
+                        tomorrow = datetime.fromisoformat(current).astimezone(zone).date() + timedelta(days=1)
+                        next_at = utc(datetime.combine(tomorrow, time(8), zone))
+                        db.execute("UPDATE profiles SET next_review=? WHERE id=?", (next_at, pid))
+                    db.execute("UPDATE profiles SET dirty=0 WHERE id=?", (pid,))
+                results.append(result)
+        return results
+
+    def advance(self):
+        with self.household():
+            with connect(self.path) as db:
+                state = one(db, "SELECT * FROM settings")
+                when = max(MORNING, state["clock"])
+                db.execute("UPDATE settings SET clock=?", (when,))
+                injected = []
+                if state["variant"] != "no_pollen":
+                    for pid in PROFILES:
+                        src, created = insert_event(db, pollen(pid, when), "env_a_pollen" if pid == "sarah" else "env_b_pollen")
+                        if created:
+                            injected.append(src["id"])
+            return {"clock": when, "injected_event_ids": injected, "runs": self.tick("demo_clock")}
+
+    def transition(self, pid, tid, action, client_id):
+        with self.lock(pid), connect(self.path) as db:
+            return act(db, pid, tid, action, client_id)
+
+    def confirm(self, body):
+        pid, tid = body.profile_id, body.task_id
+        with self.lock(pid), connect(self.path) as db:
+            task = task_detail(db, pid, tid)
+            if task["state"] == "RESOLVED" and any(a["client_action_id"] == body.client_action_id and
+                    a["event_type"] == "CONFIRMED" for a in task["actions"]):
+                return task
+            if task["state"] != "REQUESTED":
+                raise HTTPException(409, "Approve the simulated request before confirmation")
+            zone = ZoneInfo(profile(db, pid)["timezone"])
+            when = now(db)
+            date = max(datetime.fromisoformat(task["due_date"]).date(), datetime.fromisoformat(when).astimezone(zone).date() + timedelta(days=1))
+            appointment = datetime.combine(date, time(10, 30), zone).isoformat()
+            event = fixture(pid, body.client_action_id, "mock_provider", "Simulated scheduling desk", "provider_confirmation",
+                            when, f"Simulated appointment confirmed for {appointment}.", task_id=tid,
+                            plan_item_id=task["plan_item_id"], appointment_at=appointment)
+            source, _ = insert_event(db, event)
+            apply_confirmation(db, source)
+            return task_detail(db, pid, tid)

@@ -99,7 +99,7 @@ class Fact(Model):
 
 class ChatOutput(Model):
     facts: list[Fact] = Field(max_length=5)
-    reply: Annotated[str, Field(min_length=1, max_length=900)]
+    reply: Literal["recall", "recorded", "unknown", "care_status", "acknowledge"]
     reply_evidence_ids: list[Id] = Field(max_length=10)
 
 
