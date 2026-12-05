@@ -14,7 +14,7 @@ from .access import MEMBERS, ACT, VIEW, acting_user, authorize, household_view, 
 from .fixtures import pollen
 from .coordination import coordinate, prepare_request, visit_summary
 from .domain import Action, Advance, Approval, Chat, Confirmation, Event, ProviderStatus, Reset, Review, SlotChoice
-from .model import LiveModel, MockModel
+from .model import ChatGPTModel, LiveModel, MockModel
 from .service import Service
 from .store import PROFILES, connect, now, one, profile, rows, scoped
 from .workflow import evidence_current, task_detail
@@ -31,9 +31,9 @@ def create_app(path=None, provider=None, demo=None, interval=None, auth=None):
         raise ValueError("HOUSEHOLD_AUTH must be required or legacy")
     demo = (os.getenv("DEMO_MODE") or "true").lower() == "true" if demo is None else demo
     mode = os.getenv("LLM_MODE") or "mock"
-    if mode not in {"mock", "live"}:
-        raise ValueError("LLM_MODE must be mock or live")
-    model = provider or (LiveModel() if mode == "live" else MockModel())
+    if mode not in {"mock", "live", "chatgpt"}:
+        raise ValueError("LLM_MODE must be mock, live or chatgpt")
+    model = provider or {"live": LiveModel, "chatgpt": ChatGPTModel}.get(mode, MockModel)()
     path = path or Path(".runtime") / ("synthetic-demo.sqlite3" if demo else "synthetic-wall.sqlite3")
     interval = float(os.getenv("WORKER_INTERVAL") or "2") if interval is None else interval
     if not 0.05 <= interval <= 3600:
