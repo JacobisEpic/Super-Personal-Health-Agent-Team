@@ -8,6 +8,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from .context import matches_trigger
+from .coordination import READ_TOOLS
 from .domain import ChatOutput, ReviewOutput
 
 
@@ -23,6 +24,8 @@ observations and routines explicitly reported in this message. Questions and neg
 Copy a literal excerpt and literal frequency/time-window text, or use null. Assign a short snake_case canonical_key (letters, digits, underscores, hyphens only, no spaces). Use the smallest excerpt that preserves the meaning, polarity and time qualifiers.
 For explicit corrections, including a withdrawal, reference the matching active patient memory ID and reuse its key.
 Preserve the entire negation when a patient withdraws an earlier report.
+Extract stated scheduling or communication preferences as category preference (for example morning_appointments).
+If the user asks for help arranging an open proposed follow-up, use reply coordinate and list the read-only tools needed.
 Do not supersede a clinical fact. Select reply intent and SOURCE IDs (not memory IDs) supporting a concise answer:
 recall for a supported question, care_status for a care task, unknown for missing information,
 recorded for new observations, acknowledge otherwise. For recall, compose an extractive answer:
@@ -62,6 +65,9 @@ class MockModel:
         text = message.lower()
         words = normalized(text)
         facts, ids = [], []
+        if any(t["state"] == "PROPOSED" for t in context["tasks"]) and re.search(
+                r"\b(book|schedule|arrange|set up|make)\b.*\b(appointment|visit|follow-?up|it)\b|\bhelp\b.*\b(book|schedule|arrange)", text):
+            return ChatOutput(facts=[], reply="coordinate", reply_evidence_ids=[], tools=list(READ_TOOLS))
         if "?" in text or re.match(r"^(what|when|which|do i|tell me|remind me)", text):
             def score(f):
                 return len(words & normalized(f["content"] + " " + f["canonical_key"] + " " + f["category"]))
@@ -70,6 +76,11 @@ class MockModel:
             intent = "recall" if ids else "unknown"
             if context["tasks"] and words.intersection({"task", "tasks", "follow", "appointment", "action"}):
                 intent = "care_status"
+        elif re.search(r"\b(prefers?|preferred|works best|can(?:not|'t|’t) do)\b", text):
+            when = next((w for w in ("morning", "afternoon", "evening") if w in text), None)
+            facts.append(dict(kind="semantic", category="preference", canonical_key=f"{when}_appointments" if when else "scheduling",
+                              source_excerpt=message, frequency=None, time_window=None, correction_of=None))
+            intent = "recorded"
         else:
             symptom = next((w for w in ("cough", "headache", "nausea", "fatigue", "pain", "rash") if w in words), None)
             prior = None
@@ -96,6 +107,11 @@ class MockModel:
         for plan in context["plans"]:
             if plan["resolution_event_id"] or any(t["plan_item_id"] == plan["id"] and t["state"] != "PROPOSED"
                                                   for t in context["tasks"]):
+                continue
+            if not plan["trigger_conditions"]:
+                # A documented responsibility with no symptom trigger: propose it while it is unconfirmed.
+                candidates.append(dict(kind="care_gap", action_type="arrange_followup", plan_item_id=plan["id"],
+                                       evidence=[{"id": plan["source_id"], "role": "clinician_instruction"}]))
                 continue
             report = next((f for f in context["facts"] if f["category"] == "symptom" and
                            matches_trigger(plan["trigger_conditions"], f["content"])), None)
@@ -156,3 +172,86 @@ class LiveModel:
 
     def review(self, context):
         return self.call(ReviewOutput, REVIEW_PROMPT, context)
+
+
+class ChatGPTModel(LiveModel):
+    """Live inference billed to the signed-in user's ChatGPT plan: streaming Responses API with an OAuth access
+    token (Sign in with ChatGPT). Failures raise ModelFailure; there is no fallback to scripted output."""
+    mode = "chatgpt"
+    url = "https://api.openai.com/v1/responses"
+
+    def __init__(self, store=None):
+        from .chatgpt_auth import CredentialStore
+        self.store = store or CredentialStore()
+        self.model = os.getenv("LLM_MODEL")
+        self.timeout = max(1, min(float(os.getenv("LLM_TIMEOUT") or "60"), 180))
+        self.last_error, self.last_latency_ms = None, None
+        status = self.store.status()
+        self.configured = bool(self.model and status["signed_in"] and status["plan_usage"])
+
+    def fail(self, code, detail=""):
+        self.last_error = code
+        logging.getLogger(__name__).warning("ChatGPT plan request failed (%s) %s", code, detail)
+        raise ModelFailure(f"chatgpt_{code}")
+
+    def call(self, schema, prompt, data):
+        from time import monotonic
+        from .chatgpt_auth import ChatGPTAuthError
+        if not self.model:
+            self.fail("configuration_missing", "set LLM_MODEL to a slug from scripts.chatgpt_login models")
+        try:
+            token = self.store.access_token()
+        except ChatGPTAuthError as exc:
+            self.fail(exc.code)
+        body = {"model": self.model, "instructions": COMMON + "\n" + prompt,
+                "input": [{"role": "user", "content": json.dumps(data)}],
+                "text": {"format": {"type": "json_schema", "name": schema.__name__,
+                                    "schema": schema.model_json_schema(), "strict": False}},
+                "store": False, "stream": True}
+        req = Request(self.url, data=json.dumps(body).encode(),
+                      headers={"Content-Type": "application/json", "Accept": "text/event-stream"})
+        req.add_unredirected_header("Authorization", f"Bearer {token}")
+        started, text, completed = monotonic(), [], False
+        try:
+            with urlopen(req, timeout=self.timeout) as res:
+                for raw in res:
+                    if monotonic() - started > self.timeout:
+                        self.fail("timeout")
+                    line = raw.decode("utf-8").strip()
+                    if not line.startswith("data:") or line == "data: [DONE]":
+                        continue
+                    event = json.loads(line[5:])
+                    kind = event.get("type")
+                    if kind == "response.output_text.delta":
+                        text.append(event.get("delta", ""))
+                    elif kind == "response.completed":
+                        completed = True
+                        break
+                    elif kind in ("response.failed", "response.incomplete", "error"):
+                        err = (event.get("response") or {}).get("error") or event.get("error") or event
+                        self.fail((err.get("code") if isinstance(err, dict) else None) or kind.replace("response.", ""))
+        except HTTPError as exc:
+            raw = exc.read(20_000)
+            try:
+                parsed = json.loads(raw)
+            except ValueError:
+                parsed = {}
+            err = parsed.get("error") if isinstance(parsed, dict) else None
+            code = err.get("code") if isinstance(err, dict) else None
+            rid = exc.headers.get("x-request-id") if exc.headers else None
+            self.fail(code or {401: "unauthorized", 403: "forbidden", 429: "usage_limit", 503: "unavailable"}.get(
+                exc.code, f"http_{exc.code}"), f"HTTP {exc.code} request {rid}")
+        except (TimeoutError, OSError, URLError, HTTPTransportError) as exc:
+            self.fail("timeout" if "timed out" in str(exc) or isinstance(exc, TimeoutError) else "unavailable",
+                      type(exc).__name__)
+        except (ValueError, UnicodeDecodeError) as exc:
+            self.fail("invalid_stream", type(exc).__name__)
+        self.last_latency_ms = round((monotonic() - started) * 1000)
+        if not completed:
+            self.fail("stream_incomplete")
+        try:
+            result = schema.model_validate_json("".join(text))
+        except ValueError:
+            self.fail("invalid_output")
+        self.last_error = None
+        return result

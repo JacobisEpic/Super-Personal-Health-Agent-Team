@@ -130,3 +130,41 @@ HTTP 409 means an immutable replay conflict or invalid transition.
 HTTP 422 means invalid input.
 HTTP 503 reports failed chat/model processing.
 A rejected review returns a run with `status=rejected`; no candidate actions commit.
+
+## STAR release additions
+
+**Identity (fail closed).** `HOUSEHOLD_AUTH=required` (default) rejects every profile, household and demo-control request
+without a known `X-Acting-User` with 401. `GET /v1/identities` lists synthetic names only, for the sign-in picker.
+`HOUSEHOLD_AUTH=legacy` restores header-optional behavior for old clients and tests.
+
+**View vs act.** Grants carry `view` and/or `act`. Read routes need `view`; preparing a request, approving, dismissing and
+confirming need `act` (403 "not authorized to act"). `GET /v1/household` returns each profile's `permissions`.
+
+| Acting user | Raj (care recipient) | Leo (child) | Ruth |
+|---|---|---|---|
+| Maya Patel (account owner) | view, act | view, act | none |
+| Sarah Morgan | none | none | view only |
+| Leo Patel | none | self only | none |
+
+**Upstream sync.** `POST /v1/demo/sync` pulls due records from the synthetic upstream feed through the same idempotent
+ingestion the worker runs on every tick, then reviews affected profiles. Replays return `created: []`.
+
+**Proactive messages.** A new insight inserts one assistant message (`processing_status: "proactive"`,
+`result: {insight_id, task_id, evidence_ids}`) into `GET /v1/profiles/{pid}/messages`. Task state changes add
+`processing_status: "status"` messages. Both are deduplicated by `client_id`.
+
+**Appointment coordination** (all simulated):
+
+| Route | Permission | Purpose |
+|---|---|---|
+| `POST /v1/profiles/{pid}/tasks/{tid}/coordinate` | view | Runs read-only tools: PCP, insurance card, eligibility, network, preferences, slots. Returns `{status, provider, coverage, eligibility, network, preferences, options[]}`; `status` is `available`, `none_available`, `provider_unavailable` or `no_provider`. |
+| `POST /v1/profiles/{pid}/tasks/{tid}/request` `{slot_id}` | act | Prepares the exact request and returns `{shared, task}`. The task `draft` and `revision` change, so earlier approvals are stale. |
+| `POST /v1/profiles/{pid}/tasks/{tid}/approve` | act | Revision-checked consent. Rechecks the slot (409 if taken) and provider (503 if offline; nothing submitted). Then `REQUESTED`. |
+| `POST /v1/demo/confirm` | act | Simulated provider confirmation at the selected slot; saves an `appointment` memory. |
+| `GET /v1/profiles/{pid}/tasks/{tid}/request` | view | Request record and every persisted tool call. |
+| `GET /v1/profiles/{pid}/tasks/{tid}/visit-summary` | view | Source-backed summary items; no diagnosis. |
+| `POST /v1/demo/slots/{slot_id}/unavailable`, `POST /v1/demo/providers/{id}/status` `{status}` | demo | Presenter failure controls. |
+
+Chat: "Can you help me book his follow-up?" returns `extraction_status: "coordinated"` and `coordination` (same shape as
+`/coordinate`). The model may only request the six read-only tools; submission always requires `/approve`.
+Preferences such as "Dad prefers morning appointments." are stored as `category: "preference"` memory.

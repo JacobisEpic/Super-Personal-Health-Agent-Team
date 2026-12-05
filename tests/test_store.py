@@ -1,3 +1,4 @@
+from app.access import MEMBERS
 import pytest
 from fastapi import HTTPException
 
@@ -10,7 +11,7 @@ def test_seed_and_immutable_replay(tmp_path):
     initialize(path)
     with connect(path) as db:
         seed(db)
-        assert len(rows(db, "SELECT * FROM profiles")) == 4
+        assert len(rows(db, "SELECT * FROM profiles")) == len(MEMBERS)
         assert not rows(db, "SELECT * FROM insights")
         event = fixture("daniel", "abc", "ehr", "Clinic C", "clinical_fact", "2026-04-12T12:00:00Z", "Synthetic record")
         source, created = insert_event(db, event)
@@ -37,7 +38,7 @@ def test_store_without_household_members_keeps_history(tmp_path):
         insert_event(db, fixture("sarah", "kept", "ehr", "Clinic", "clinical_fact", "2026-04-12T12:00:00Z", "Kept record"))
     Service(path, MockModel())
     with connect(path) as db:
-        assert {r["id"] for r in rows(db, "SELECT id FROM profiles")} == {"sarah", "daniel", "emma", "ruth"}
+        assert {r["id"] for r in rows(db, "SELECT id FROM profiles")} == set(MEMBERS)
         assert rows(db, "SELECT * FROM sources WHERE external_id='kept'")
         assert rows(db, "SELECT * FROM sources WHERE id='wear_d_sleep'")
         assert rows(db, "SELECT clock FROM settings")[0]["clock"] == "2026-04-14T12:30:00+00:00"

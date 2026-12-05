@@ -2,7 +2,7 @@
 
 const el = id => document.getElementById(id);
 const state = {
-  actor: "", me: null, member: null, roster: [], directory: [], health: null, system: null,
+  actor: "", me: null, member: null, roster: [], directory: [], health: null,
   generation: 0, request: 0, sourceRequest: 0, busy: false, polling: false,
   view: "conversation", sheet: "", reviewed: null, draft: null, data: {}, signatures: {}
 };
@@ -13,6 +13,8 @@ const paths = {messages: "messages", insights: "insights", tasks: "tasks", confi
 const newId = () => globalThis.crypto?.randomUUID?.() || "msg-" + Date.now() + "-" + Math.random().toString(36).slice(2);
 const name = () => state.member?.display_name || "";
 const self = () => Boolean(state.member && state.member.id === state.actor);
+const mayAct = () => state.member?.permissions?.includes("act") === true;
+const taskPath = (t, suffix) => profilePath("tasks/" + encodeURIComponent(t.id) + "/" + suffix);
 const profilePath = path => "/v1/profiles/" + encodeURIComponent(state.member.id) + "/" + path;
 const dateLabel = (value, time = false) => new Intl.DateTimeFormat("en-US", {
   timeZone: state.directory.find(p => p.id === state.member?.id)?.timezone || "America/New_York",
@@ -153,7 +155,7 @@ function familyList() {
   for (const m of state.roster) {
     const row = node("div", undefined, "row member");
     const identity = node("div", undefined, "identity");
-    identity.append(node("strong", m.display_name), node("small", relationships[m.relationship] || "Restricted access"));
+    identity.append(node("strong", m.display_name), node("small", m.access === "allowed" ? (relationships[m.relationship] || "Family member") + (m.relationship === "self" ? "" : m.permissions.includes("act") ? " · Can coordinate care" : " · View only") : "Restricted access"));
     row.append(avatar(m.display_name), identity);
     if (m.id === state.member?.id) row.append(meta("Viewing"));
     else if (m.access === "allowed") {
@@ -201,7 +203,7 @@ function selectMember(member) {
   saved("patient." + state.actor, member.id);
   el("patient-name").textContent = name();
   el("initials").textContent = initials(name());
-  el("relationship").textContent = self() ? "Your health conversation" : state.me.display_name.split(" ")[0] + " · " + relationships[member.relationship];
+  el("relationship").textContent = self() ? "Viewing yourself" : state.me.display_name.split(" ")[0] + " · " + relationships[member.relationship];
   el("actor-caption").textContent = "Using STAR as " + state.me.display_name;
   el("message").placeholder = self() ? "Tell STAR what’s on your mind…" : "Message STAR about " + member.display_name.split(" ")[0] + "…";
   el("composer-label").textContent = "Message STAR about " + name();
@@ -252,13 +254,13 @@ function reviewTask(task, insight) {
   const cancel = button("Cancel", () => el("sheet").close());
   showSheet("review", "Review appointment request",
     meta("To the simulated scheduling desk"), node("blockquote", task.draft),
-    p("Approving shares this message with the fictional scheduling desk. No real provider is contacted."),
+    p("Only this draft will be shared with the simulated scheduling desk."),
     details("Why STAR brought this up", evidence(insight)), actions(approval, cancel),
     button("Dismiss suggestion", () => transition(task, "dismiss")));
   state.reviewed = task;
 }
 async function transition(task, operation) {
-  if (state.busy || state.reviewed !== task || !self()) return;
+  if (state.busy || state.reviewed !== task || !mayAct()) return;
   await mutate(async () => {
     const body = {client_action_id: operation + "-" + task.id};
     if (operation === "approve") body.expected_revision = task.revision;
@@ -266,26 +268,79 @@ async function transition(task, operation) {
     closeSheets();
   }, "Recording your decision…");
 }
-function renderUpdate(task, insight, confirmation) {
+function appointmentOptions(task, insight, found) {
+  const parts = [meta("Simulated availability")];
+  if (found.provider.status === "found") parts.push(node("h3", found.provider.name), p(found.provider.practice));
+  const insurance = [p(found.coverage.plan_name || "No insurance card on file")];
+  if (found.coverage.member_ref_masked) insurance.push(meta("Member " + found.coverage.member_ref_masked));
+  insurance.push(p("Simulated eligibility: " + found.eligibility.status),
+    p("Simulated network status: " + (found.network?.status || "unknown").replaceAll("_", " ")));
+  parts.push(details("Insurance checks", ...insurance));
+  if (found.status !== "available") {
+    const reasons = {no_provider: "No primary care provider is on record.", provider_unavailable: "The scheduling desk is unavailable.", none_available: "No appointments are open before the arrange-by date."};
+    parts.push(p(reasons[found.status] || "Availability is unknown."), button("Check again", () => findTimes(task, insight)));
+  }
+  const slots = found.options.map(option => {
+    const row = node("div", undefined, "row member");
+    const info = node("div", undefined, "identity");
+    info.append(node("strong", option.label));
+    if (option.matches_preference) info.append(meta("Matches the remembered preference"));
+    row.append(info);
+    if (mayAct()) row.append(button("Choose", () => mutate(async () => {
+      const prepared = await api(taskPath(task, "request"), {slot_id: option.slot_id});
+      reviewTask(prepared.task, insight);
+    }, "Preparing the request…")));
+    return row;
+  });
+  parts.push(...slots.slice(0, 3));
+  if (slots.length > 3) parts.push(details("More times", ...slots.slice(3)));
+  showSheet("options", "Appointment times", ...parts);
+}
+function findTimes(task, insight) {
+  return mutate(async () => {
+    const found = await api(taskPath(task, "coordinate"), {});
+    appointmentOptions(task, insight, found);
+  }, "Checking appointment availability…");
+}
+function visitSummary(task) {
+  return mutate(async () => {
+    const summary = await api(taskPath(task, "visit-summary"));
+    const rows = summary.items.map(item => {
+      const row = node("article", undefined, "row");
+      row.append(meta(item.section), p(item.text), sourceLink(item.source_id, item.source_name || "Read source"));
+      return row;
+    });
+    const content = [meta(summary.appointment || summary.patient), ...rows.slice(0, 3)];
+    if (rows.length > 3) content.push(details("More from the record", ...rows.slice(3)));
+    showSheet("summary", "Visit summary", ...content, meta(summary.disclaimer));
+  }, "Loading visit summary…");
+}
+function renderUpdate(task, insight, confirmation, message) {
   const row = node("article", undefined, "turn update");
   row.append(node("div", "STAR · Care update", "byline"));
   if (task?.state === "RESOLVED" || confirmation) {
     row.append(node("h3", "Appointment arranged"));
     row.append(p(confirmation ? name() + " · " + dateLabel(confirmation.payload.appointment_at, true) : "The scheduling desk confirmed the request. Appointment details are unavailable."));
+    const provider = task?.actions.find(a => a.event_type === "REQUESTED")?.payload?.shared?.provider;
+    if (provider) row.append(p(provider));
     row.append(meta("Simulated confirmation. Attendance is unknown."));
+    if (task) row.append(button("Visit summary", () => visitSummary(task)));
     const sid = confirmation?.id || task.resolution_event_id;
     if (sid) row.append(sourceLink(sid, "Read confirmation"));
   } else if (task?.state === "REQUESTED") {
-    row.append(node("h3", "Waiting for confirmation"), p("A simulated appointment request was recorded for " + name() + "."));
+    row.append(node("h3", "Waiting for confirmation"), p(message?.content || "A simulated appointment request was recorded for " + name() + "."));
   } else if (task?.state === "DISMISSED") {
     row.append(p("Follow-up suggestion dismissed."));
   } else if (!task || !insight?.evidence_current || !task.evidence_current || task.state !== "PROPOSED") {
     row.append(p("This follow-up needs a fresh review before a request can be approved."));
   } else {
-    row.append(node("h3", insight.title), p(name() + "’s care plan asks for follow-up by " + dueLabel(task.due_date) + "."));
+    row.append(node("h3", insight.title), p(message?.content || insight.summary));
     const links = actions();
-    if (self()) links.append(button("Review request", () => reviewTask(task, insight), "primary"));
-    else row.append(meta("The patient can review the request in their own conversation."));
+    const needsChoice = task.requires_slot && task.request_status !== "prepared";
+    if (needsChoice) links.append(button("Find appointment times", () => findTimes(task, insight), "primary"));
+    else if (mayAct()) links.append(button("Review request", () => reviewTask(task, insight), "primary"));
+    if (task.requires_slot && !needsChoice && mayAct()) links.append(button("Change time", () => findTimes(task, insight)));
+    if (!mayAct()) row.append(meta("You can view this request. Approval requires permission to act."));
     links.append(button("Why this appeared", () => showSheet("evidence", "Why this appeared", evidence(insight))));
     row.append(links);
   }
@@ -319,12 +374,36 @@ function renderThread() {
   const {messages, insights, tasks, confirmations, records} = state.data;
   if (!changed("thread", [messages, insights, tasks, confirmations, records?.map(r => r.id)])) return;
   const entries = [], nodes = [];
-  if (messages) for (const m of messages) entries.push({at: m.created_at, entry: renderMessage(m)});
-  else nodes.push(unavailable("messages", "the conversation"));
+  const attached = new Set(), represented = new Set();
+  if (!messages) nodes.push(unavailable("messages", "the conversation"));
   if (!insights || !tasks) nodes.push(unavailable(!insights ? "insights" : "tasks", "care updates"));
   if (confirmations === null) nodes.push(unavailable("confirmations", "appointment details"));
-  const attached = new Set();
-  if (insights && tasks) for (const task of tasks) {
+  for (const m of messages || []) {
+    const task = tasks?.find(t => t.id === m.result?.task_id);
+    const status = m.processing_status;
+    const activeTurn = task && ((status === "proactive" && ["PROPOSED","DISMISSED"].includes(task.state)) ||
+      (status === "status" && (m.result.state === task.state || (m.result.state === "CONFIRMED" && task.state === "RESOLVED"))));
+    let entry;
+    if (activeTurn && insights) {
+      const i = insights.find(item => item.task_id === task.id);
+      const confirmed = confirmations?.find(s => s.id === task.resolution_event_id);
+      if (confirmed) attached.add(confirmed.id);
+      represented.add(task.id);
+      entry = renderUpdate(task, i, confirmed, m);
+    } else if (m.role === "assistant" && m.result?.coordination?.task_id) {
+      const found = m.result.coordination;
+      const t = tasks?.find(item => item.id === found.task_id);
+      const i = insights?.find(item => item.task_id === found.task_id);
+      entry = node("article", undefined, "turn assistant");
+      entry.append(meta("STAR"), p(found.provider.name ? found.provider.name + " · " + found.provider.practice : m.content));
+      if (t?.state === "PROPOSED" && t.evidence_current && i?.evidence_current)
+        entry.append(button("See appointment times", () => appointmentOptions(t, i, found), "primary"));
+      entry.append(details("Scheduling reply", p(m.content)));
+    } else entry = renderMessage(m);
+    entries.push({at: m.created_at, entry});
+  }
+  // Older stores and bounded message windows may omit the original notification.
+  if (insights && tasks) for (const task of tasks.filter(t => !represented.has(t.id))) {
     const i = insights.find(item => item.task_id === task.id);
     const confirmed = confirmations?.find(s => s.id === task.resolution_event_id);
     if (confirmed) attached.add(confirmed.id);
@@ -353,7 +432,7 @@ function renderSecondary() {
   }
   if (view === "conversation") return;
   const data = state.data[view];
-  if (!changed("secondary", [view, data])) return;
+  if (!changed("secondary", [view, data, view === "memory" && state.data.records?.map(r => r.id)])) return;
   if (!data) { el("secondary").replaceChildren(unavailable(view, titles[view].toLowerCase())); return; }
   const nodes = [];
   for (const item of data) {
@@ -361,7 +440,9 @@ function renderSecondary() {
     if (view === "records") {
       row.append(meta(dateLabel(item.occurred_at) + " · " + (types[item.source_type] || "Source")), node("h3", item.source_name), p(item.payload.text), sourceLink(item.id));
     } else {
-      row.append(meta(dateLabel(item.observed_at) + " · " + (types[item.source_type] || "Record") + (item.supersedes_id ? " · Corrected" : "")), p(item.content), sourceLink(item.source_id));
+      const origin = state.data.records?.find(source => source.id === item.source_id);
+      const attribution = origin?.source_name.startsWith("Caregiver conversation (") ? origin.source_name : types[item.source_type];
+      row.append(meta(dateLabel(item.observed_at) + " · " + (attribution || "Record") + (item.supersedes_id ? " · Corrected" : "")), p(item.content), sourceLink(item.source_id));
       if (self() && item.source_type === "patient") row.append(button("Correct in conversation", () => {
         go("conversation"); fill("Actually, I meant ");
       }));
@@ -427,7 +508,7 @@ async function mutate(job, progress) {
     if (e.status === 409 && state.sheet === "review") {
       showSheet("changed", "Review the updated request", p("The request changed. Return to the conversation and open the latest draft."), button("Return to conversation", () => go("conversation")));
     } else {
-      notice(e.status === 503 ? "Your message was saved. Retry the reply when the service is available." : e.message === "Failed to fetch" ? "Connection interrupted. Check the saved result and try again." : e.message, true);
+      notice(e.status === 503 && progress === "Waiting for STAR…" ? "Your message was saved. Retry the reply when the service is available." : e.message === "Failed to fetch" ? "Connection interrupted. Check the saved result and try again." : e.message, true);
     }
   } finally {
     if (g === state.generation) await refresh();
@@ -476,10 +557,15 @@ function renderDiagnostics() {
   if (system) nodes.push(meta((system.clock ? dateLabel(system.clock, true) + " · " : "") + (system.worker_error ? "Worker error: " + system.worker_error : system.worker_running ? "Worker running" : "Worker stopped") + (system.variant ? " · " + system.variant : "")));
   else nodes.push(unavailable("system", "system status"));
   for (const t of tasks || []) {
-    if (t.state === "REQUESTED" && state.health.demo_mode) nodes.push(control("Simulate provider confirmation", async () => {
+    if (t.state === "REQUESTED" && state.health.demo_mode && mayAct()) nodes.push(control("Simulate provider confirmation", async () => {
       await api("/v1/demo/confirm", {profile_id: state.member.id, task_id: t.id, client_action_id: "confirm-" + t.id});
       go("conversation"); return "Simulated confirmation received.";
     }));
+    nodes.push(button("Scheduling activity", () => mutate(async () => {
+      const record = await api(taskPath(t, "request"));
+      showSheet("tools", "Scheduling activity", ...(record.tool_calls.length ? record.tool_calls.map(call =>
+        details(call.tool.replaceAll("_", " "), node("pre", JSON.stringify(call.result, null, 2)))) : [meta("No scheduling tools have run for this request.")]));
+    }, "Loading scheduling activity…")));
     if (t.actions.length) nodes.push(details("Request history", ...t.actions.map(a => meta(a.event_type.toLowerCase() + " · " + a.actor))));
   }
   if (!runs) nodes.push(unavailable("runs", "review activity"));
@@ -519,7 +605,10 @@ function presenter() {
           if (r.runs.some(run => run.status === "failed")) throw Error("The clock advanced but a review failed. Retry the advance or run a review.");
           go("conversation"); return "Demo clock advanced.";
         })),
-      actions(control("Run review", async () => {
+      actions(control("Sync new records", async () => {
+        const result = await api("/v1/demo/sync", {});
+        return result.created.length ? "New records received." : "No new records available.";
+      }), control("Run review", async () => {
         const r = await api(profilePath("agent/review"), {reason: "presenter"});
         return r.summary;
       }), control("Inject environment event", async () => {
@@ -543,11 +632,11 @@ el("presenter-button").onclick = presenter;
 async function start() {
   const g = state.generation;
   try {
-    const [health, directory] = await Promise.all([api("/health"), api("/v1/profiles")]);
+    const [health, directory] = await Promise.all([api("/health"), api("/v1/identities")]);
     if (g !== state.generation) return;
     state.health = health;
     state.directory = directory;
-    const mode = health.llm_mode === "mock" ? "Scripted AI" : health.configured ? "Live AI" : "Live AI unconfigured";
+    const mode = health.llm_mode === "mock" ? "Scripted AI" : (health.llm_mode === "chatgpt" ? "ChatGPT plan" : "Live AI") + (health.configured ? "" : " · setup needed");
     el("disclosure").textContent = "Fictional demo · " + mode;
     const previous = saved("actor");
     const actor = directory.find(m => m.id === previous) || directory[0];

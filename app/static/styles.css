@@ -108,7 +108,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
   .turn.assistant, .update { padding-left: 12px; }
 }
 @media (max-height: 480px) and (max-width: 760px) {
-  .mobile-bar { display: none; }
+  .mobile-bar { padding-block: 0; }
   .context { min-height: 48px; }
-  body { grid-template-rows: minmax(0,1fr); }
+  .page { padding-top: 12px; }
 }

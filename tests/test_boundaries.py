@@ -10,7 +10,7 @@ from app.fixtures import fixture
 
 @pytest.fixture
 def c(tmp_path):
-    with TestClient(create_app(tmp_path / "isolated.db", MockModel(), demo=True)) as client:
+    with TestClient(create_app(tmp_path / "isolated.db", MockModel(), demo=True, auth="legacy")) as client:
         yield client
 
 
