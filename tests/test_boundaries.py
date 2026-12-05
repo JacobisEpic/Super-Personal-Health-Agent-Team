@@ -153,3 +153,80 @@ def test_future_correction_preserves_current_fact(c):
                     "2030-01-01T12:00:00Z","Actually, I coughed only once.",correction_of=mid)
     assert c.post("/v1/events",json=event.model_dump(mode="json")).status_code == 422
     assert c.get(BASE+"/memory?kind=episodic").json()[0]["id"] == mid
+
+
+def test_clinical_encounter_allowed_as_possible_context(c):
+    class WithEncounterContext(MockModel):
+        def review(self, ctx):
+            payload = super().review(ctx).model_dump()
+            payload["candidates"][0]["evidence"].append({"id": "rec_a_pcp", "role": "possible_context"})
+            return payload
+
+    message(c, REPORT, "report").raise_for_status()
+    c.app.state.service.model = WithEncounterContext()
+    res = c.post(BASE + "/agent/review").json()
+    assert res["status"] == "accepted"
+    task, = c.get(BASE + "/tasks").json()
+    assert any(e["id"] == "rec_a_pcp" and e["role"] == "possible_context" for e in task["evidence"])
+
+
+def test_failed_scheduled_review_retries_on_next_advance(c):
+    from app.model import ModelFailure
+
+    class Flaky(MockModel):
+        def review(self, ctx):
+            raise ModelFailure("timeout")
+
+    message(c, REPORT, "report").raise_for_status()
+    c.app.state.service.model = Flaky()
+    first = c.post("/v1/demo/advance").json()
+    assert any(r["status"] == "failed" for r in first["runs"])
+    assert c.get(BASE + "/tasks").json() == []
+    c.app.state.service.model = MockModel()
+    retry = c.post("/v1/demo/advance").json()
+    assert any(r["status"] == "accepted" for r in retry["runs"])
+    assert len(c.get(BASE + "/tasks").json()) == 1
+
+
+def test_casual_actually_message_creates_new_memory(c):
+    res = message(c, "Actually, I had a headache today.", "casual-actually")
+    assert res.status_code == 200
+    assert len(res.json()["extracted_memory_ids"]) == 1
+
+
+def test_different_symptom_with_sleep_does_not_overwrite_cough(c):
+    cough_id, = message(c, REPORT, "cough-report").json()["extracted_memory_ids"]
+    res = message(c, "Actually, I had a headache after sleeping.", "headache-after-sleep")
+    assert res.status_code == 200
+    headache_id, = res.json()["extracted_memory_ids"]
+    active = {m["canonical_key"]: m["id"] for m in c.get(BASE + "/memory?kind=episodic").json()}
+    assert active["cough"] == cough_id
+    assert active["headache"] == headache_id
+
+
+def test_unlinked_withdrawal_rejected_as_unmatched_correction(c):
+    class UnlinkedWithdrawal(MockModel):
+        def chat(self, text, ctx):
+            out = super().chat(text, ctx).model_dump()
+            for fact in out["facts"]:
+                fact["correction_of"] = None
+            return out
+
+    message(c, REPORT, "cough-report").raise_for_status()
+    c.post("/v1/demo/advance").raise_for_status()
+    c.app.state.service.model = UnlinkedWithdrawal()
+    res = message(c, "Actually, I was not coughing at night.", "unlinked-withdrawal")
+    assert res.status_code == 503
+    assert len(c.get(BASE + "/memory?kind=episodic").json()) == 1
+
+
+def test_confirmation_text_is_human_readable(c):
+    message(c, REPORT, "report").raise_for_status()
+    c.post("/v1/demo/advance").raise_for_status()
+    task, = c.get(BASE + "/tasks").json()
+    c.post(f"{BASE}/tasks/{task['id']}/approve", json={"client_action_id": "ok"}).raise_for_status()
+    confirmed = c.post("/v1/demo/confirm", json={"profile_id": "sarah", "task_id": task["id"], "client_action_id": "c1"}).json()
+    record = c.get(BASE + "/sources/" + confirmed["resolution_event_id"]).json()
+    assert record["payload"]["appointment_at"] == "2026-04-15T10:30:00-04:00"
+    assert "April 15 at 10:30 AM EDT" in record["payload"]["text"]
+

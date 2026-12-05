@@ -22,13 +22,13 @@ Limit = Annotated[int, Query(ge=1, le=100)]
 
 
 def create_app(path=None, provider=None, demo=None, interval=None):
-    demo = os.getenv("DEMO_MODE", "true").lower() == "true" if demo is None else demo
-    mode = os.getenv("LLM_MODE", "mock")
+    demo = (os.getenv("DEMO_MODE") or "true").lower() == "true" if demo is None else demo
+    mode = os.getenv("LLM_MODE") or "mock"
     if mode not in {"mock", "live"}:
         raise ValueError("LLM_MODE must be mock or live")
     model = provider or (LiveModel() if mode == "live" else MockModel())
     path = path or Path(".runtime") / ("synthetic-demo.sqlite3" if demo else "synthetic-wall.sqlite3")
-    interval = float(os.getenv("WORKER_INTERVAL", "2")) if interval is None else interval
+    interval = float(os.getenv("WORKER_INTERVAL") or "2") if interval is None else interval
     if not 0.05 <= interval <= 3600:
         raise ValueError("Worker interval must be between 0.05 and 3600 seconds")
     worker_error = None
@@ -184,8 +184,10 @@ def create_app(path=None, provider=None, demo=None, interval=None):
     def environment(pid: str):
         require_demo()
         service = app.state.service
-        with service.lock(pid), connect(path) as db:
-            return service.ingest(pollen(pid, now(db)))
+        with service.lock(pid):
+            with connect(path) as db:
+                current = now(db)
+            return service.ingest(pollen(pid, current))
 
     @app.post("/v1/demo/confirm")
     def confirm(body: Confirmation):
