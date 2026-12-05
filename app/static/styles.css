@@ -144,3 +144,12 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .77rem; backgro
 .access-chip { border-radius: 999px; padding: 2px 9px; font-weight: 650; }
 .access-chip.allowed { background: #2D5A45; color: white; }
 .access-chip.restricted { background: white; color: #8a3b2e; border: 1px dashed #c9897d; text-decoration: line-through; }
+@media (max-width: 760px) {
+  .top-inner { flex-wrap: wrap; padding-block: 9px; }
+  .profile-picker, .profile-picker.next { flex: 1 1 40%; min-width: 0; margin-left: 0; gap: 6px; }
+  .profile-picker > span { display: inline; white-space: nowrap; }
+  .profile-picker select { flex: 1; min-width: 0; max-width: none; }
+}
+@media (max-width: 420px) {
+  .profile-picker, .profile-picker.next { flex-basis: 100%; }
+}

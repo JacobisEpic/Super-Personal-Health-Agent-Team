@@ -104,7 +104,7 @@ def test_child_requests_about_parent_never_reach_model(c, text):
 
 def test_authorized_caregiver_receives_grounded_answer(c):
     reply = say(c, "ruth", "sarah", "How did Mom sleep last night?", "sleep").json()
-    assert "Oura Ring" in reply["reply"] and reply["evidence_ids"] == ["wear_d_sleep"]
+    assert reply["reply"] == "Oura Ring recorded: “Sleep duration 6.1 hours for the night of April 12 to 13.”" and reply["evidence_ids"] == ["wear_d_sleep"]
     context, = c.app.state.service.model.contexts
     assert context["profile_id"] == "ruth" and not any(t in str(context) for t in SARAH_TEXT)
     assert c.get("/v1/profiles/ruth/sources/wear_d_sleep", headers=as_user("sarah")).is_success
@@ -142,13 +142,13 @@ def test_background_reviews_use_only_each_patient_context(c):
 
 def test_synthetic_wearable_ingestion(c):
     event = fixture("daniel", "steps-0413", "wearable", "Apple Watch", "wearable_observation", "2026-04-13T16:00:00-04:00",
-                    "Apple Watch recorded 9120 steps today.", device_id="apple-watch-daniel",
+                    "Step count 9120 steps today.", device_id="apple-watch-daniel",
                     observation_type="step_count", value=9120, unit="steps")
     assert c.post("/v1/events", json=event.model_dump(mode="json")).json()["created"]
     memory = c.get("/v1/profiles/daniel/memory?kind=episodic", headers=as_user("daniel")).json()
     assert memory[0]["category"] == "wearable" and memory[0]["structured_value"]["value"] == 9120
     reply = say(c, "daniel", "daniel", "How many steps did I get today?", "steps").json()
-    assert "Apple Watch recorded" in reply["reply"] and reply["evidence_ids"] == [memory[0]["source_id"]]
+    assert reply["reply"] == "Apple Watch recorded: “Step count 9120 steps today.”" and reply["evidence_ids"] == [memory[0]["source_id"]]
     bad = event.model_dump(mode="json")
     bad["payload"].pop("device_id")
     assert c.post("/v1/events", json=bad).status_code == 422

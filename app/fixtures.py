@@ -47,10 +47,10 @@ def seed(db, variant="main", demo=True):
         fixture("ruth", "rec_d_cardiology", "ehr", "Cardiology clinic", "clinical_fact",
                 "2026-04-02T09:30:00-04:00", "Hypertension managed with lisinopril. Check blood pressure at home weekly."),
         fixture("ruth", "wear_d_sleep", "wearable", "Oura Ring", "wearable_observation", "2026-04-13T07:00:00-04:00",
-                "Oura Ring recorded 6.1 hours of sleep last night.", device_id="oura-ruth",
+                "Sleep duration 6.1 hours for the night of April 12 to 13.", device_id="oura-ruth",
                 observation_type="sleep_duration", value=6.1, unit="h"),
         fixture("ruth", "wear_d_heart", "wearable", "Apple Watch", "wearable_observation", "2026-04-13T08:00:00-04:00",
-                "Apple Watch recorded a resting heart rate of 64 bpm this morning.", device_id="apple-watch-ruth",
+                "Resting heart rate 64 bpm on the morning of April 13.", device_id="apple-watch-ruth",
                 observation_type="resting_heart_rate", value=64, unit="bpm"),
     ]
     if variant != "no_care_plan":
