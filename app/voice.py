@@ -275,6 +275,8 @@ class VoiceClient:
             raise VoiceAmbiguous("ElevenLabs accepted the request but the response was unreadable; check before retrying.")
         if status != 200:
             raise VoiceProviderError(f"ElevenLabs returned HTTP {status}. {_detail(body)}".strip())
+        if body.get("success") is not False and body.get("success") is not True:
+            raise VoiceAmbiguous("ElevenLabs accepted the request without saying whether the call started; check before retrying.")
         if body.get("success") is not True:
             raise VoiceProviderError("ElevenLabs did not start the call: " + (str(body.get("message") or "no reason given"))[:300])
         conversation_id = body.get("conversation_id")
