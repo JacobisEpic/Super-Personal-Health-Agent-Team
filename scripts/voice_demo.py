@@ -9,8 +9,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
 
-from app.voice import (CallLedger, CallStarted, VoiceClient, VoiceConfig, VoiceDuplicate, VoiceError, demo_request,
-                       evaluate, place_call)
+from app.voice import (CallLedger, CallStarted, VoiceClient, VoiceConfig, VoiceDuplicate, VoiceError, demo_call_key,
+                       demo_request, evaluate, place_call)
 
 PAGE = Path(__file__).with_name("voice_demo.html")
 
@@ -25,7 +25,7 @@ def create_app(config=None, client=None, ledger_path=Path(".runtime") / "voice_c
     client = client or VoiceClient(config)
     ledger = CallLedger(ledger_path)
     request = demo_request()
-    key = f"browser:{request.patient_name}:{request.current_date}"
+    key = demo_call_key(request)
     state = {"phase": "idle", "conversation_id": None, "outcome": None, "error": None}
     lock = threading.Lock()
     app = FastAPI(title="STAR voice appointment demo (development only)", docs_url=None, redoc_url=None)

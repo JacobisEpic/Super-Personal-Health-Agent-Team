@@ -158,6 +158,11 @@ def demo_request(today=None):
                               earliest_date=today + timedelta(days=1), latest_date=today + timedelta(days=14))
 
 
+def demo_call_key(request):
+    """One ledger key per scenario day, shared by the smoke test and demo page so neither can redial the other's call."""
+    return f"demo:{request.patient_name}:{request.current_date}"
+
+
 class CallStarted(Strict):
     conversation_id: str
     call_sid: str | None = None

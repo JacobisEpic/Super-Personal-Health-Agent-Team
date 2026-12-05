@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from app import voice
 from app.voice import (AppointmentRequest, CallLedger, CallStarted, VoiceAmbiguous, VoiceAuthError, VoiceClient,
                        VoiceConfig, VoiceConfigError, VoiceDisabled, VoiceDuplicate, VoicePollTimeout,
-                       VoiceProviderError, demo_request, evaluate, place_call)
+                       VoiceProviderError, demo_call_key, demo_request, evaluate, place_call)
 
 ENV = {"VOICE_CALL_ENABLED": "true", "ELEVENLABS_API_KEY": "test-key", "ELEVENLABS_AGENT_ID": "agent_star",
        "ELEVENLABS_PHONE_NUMBER_ID": "phnum_1", "DEMO_CLINIC_PHONE_NUMBER": "+15550001234"}
@@ -313,4 +313,13 @@ def test_demo_page_disabled(tmp_path):
     app, c = demo_app(tmp_path, VOICE_CALL_ENABLED="false")
     with TestClient(app) as http:
         assert http.post("/api/call", json={"acknowledged_real_call": True}).status_code == 503
+    assert c.transport.calls == []
+
+
+def test_demo_page_refuses_a_call_already_placed_by_the_smoke_test(tmp_path):
+    from fastapi.testclient import TestClient
+    CallLedger(tmp_path / "calls.json").reserve(demo_call_key(demo_request()))
+    app, c = demo_app(tmp_path, (200, {"success": True, "conversation_id": "conv_2"}))
+    with TestClient(app) as http:
+        assert http.post("/api/call", json={"acknowledged_real_call": True}).status_code == 409
     assert c.transport.calls == []

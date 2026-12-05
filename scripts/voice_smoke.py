@@ -9,7 +9,8 @@ import json
 import sys
 from pathlib import Path
 
-from app.voice import (CallLedger, CallStarted, VoiceClient, VoiceConfig, VoiceError, demo_request, evaluate, place_call)
+from app.voice import (CallLedger, CallStarted, VoiceClient, VoiceConfig, VoiceError, demo_call_key, demo_request,
+                       evaluate, place_call)
 
 LEDGER = Path(".runtime") / "voice_calls.json"
 
@@ -81,7 +82,7 @@ def main(argv=None):
             if input("Type CALL to dial, anything else to cancel: ").strip() != "CALL":
                 print("Cancelled. No call placed.")
                 return 1
-            key = f"smoke:{request.patient_name}:{request.current_date}"
+            key = demo_call_key(request)
             if ledger.get(key):
                 print(f"A call for {key} was already initiated ({ledger.get(key)}).")
                 print(f"Resume it with --resume, or delete {LEDGER} to deliberately place another call.")
@@ -96,7 +97,7 @@ def main(argv=None):
                                               on_status=lambda s: print(messages.get(s, f"Status: {s}")))
         outcome = evaluate(conversation, request, started, config.agent_id)
         if not args.resume:
-            ledger.update(f"smoke:{request.patient_name}:{request.current_date}", state=outcome.status)
+            ledger.update(demo_call_key(request), state=outcome.status)
         report(outcome)
         if args.transcript:
             print("\nTranscript:")
