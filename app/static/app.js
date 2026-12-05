@@ -49,6 +49,8 @@ function notify(text, error = false) {
   n.textContent = text;
   n.hidden = !text;
   n.classList.toggle("error", error);
+  clearTimeout(state.noticeTimer);
+  if (text && !error && text !== "Working…") state.noticeTimer = setTimeout(() => { n.hidden = true; }, 5000);
 }
 
 function lockInputs() {

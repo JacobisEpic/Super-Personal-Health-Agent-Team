@@ -80,6 +80,7 @@ textarea { width: 100%; display: block; border: none; resize: vertical; min-heig
 .task { overflow-wrap: anywhere; }
 .stack-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 .notice { position: sticky; z-index: 2; top: 5px; background: #eaf3e5; border: 1px solid #b3c7b0; border-radius: 8px; padding: 9px 14px; margin-top: 12px; font-size: .86rem; }
+@media (max-width: 700px) { .notice { position: static; } }
 .notice.error { background: #ffefe1; color: #813810; border-color: #dfb9a0; }
 .demo-controls { background: #e9eee4; margin: 18px 0 0; }
 .demo-controls .section-title { padding-bottom: 10px; }

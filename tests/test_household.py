@@ -180,3 +180,14 @@ def test_clock_advance_reports_only_accessible_profiles(c):
     result = c.post("/v1/demo/advance", headers=as_user("emma"), json={}).json()
     assert [r["profile_id"] for r in result["runs"]] == ["emma"] and not result["injected_event_ids"]
     assert c.get("/v1/profiles/sarah/tasks", headers=as_user("sarah")).json()
+
+
+@pytest.mark.parametrize("text", ["I went running with Daniel this morning.", "Emma and I baked bread on Sunday."])
+def test_passing_mentions_are_not_refused(c, text):
+    reply = say(c, "sarah", "sarah", text, "mention-" + str(len(text)))
+    assert reply.json()["extraction_status"] != "access_refused"
+
+
+@pytest.mark.parametrize("text", ["How is Daniel sleeping?", "Daniel has a bad cough.", "Show me Daniel's records"])
+def test_health_or_request_mentions_are_refused(c, text):
+    assert say(c, "sarah", "sarah", text, "ask-" + str(len(text))).json()["extraction_status"] == "access_refused"

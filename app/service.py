@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from .access import MEMBERS, mentioned_members, relationship
+from .access import MEMBERS, relationship, sensitive_mentions
 from .context import is_negated, retrieve
 from .domain import ChatOutput, ReviewOutput
 from .coordination import coordinate, label, seed_directory
@@ -96,7 +96,7 @@ class Service:
                         return msg["result"]
                     source = scoped(db, "sources", pid, msg["source_id"])
                 else:
-                    others = sorted(mentioned_members(actor, body.message) - {pid})
+                    others = sorted(sensitive_mentions(actor, body.message) - {pid})
                     if others and not URGENT.search(body.message):
                         return self.decline(db, pid, actor, body, others)
                     name = "Patient conversation" if actor == pid else f"Caregiver conversation ({MEMBERS[actor]['display_name']})"
