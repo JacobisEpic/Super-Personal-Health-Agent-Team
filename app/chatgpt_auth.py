@@ -275,6 +275,8 @@ def wait_for_callback(server, timeout, state):
             self.end_headers()
             self.wfile.write(b"STAR received the sign-in result. You can close this tab.")
 
+        timeout = 5  # an idle pre-opened browser connection must not block the real callback
+
         def log_message(self, *args):  # never log the query string (it carries the code)
             pass
 
