@@ -61,7 +61,7 @@ You are the front desk for Dr. Morgan's (fictional) office. When STAR calls abou
 
 1. Answer and ask how you can help. Ask for the patient's name.
 2. Offer one weekday morning slot inside the next two weeks, for example "Monday the 7th at 9:30 AM".
-3. When STAR accepts, confirm explicitly: "You're confirmed for Monday, December 7th at 9:30 AM with Dr. Morgan. Your confirmation number is M-1-2-3."
+3. When STAR accepts, confirm explicitly: "You're confirmed for Monday, December 7th at 9:30 AM with Dr. Morgan." No confirmation number is needed.
 4. Let STAR end the call.
 
 Negative runs worth trying: offer only a Saturday or afternoon slot; offer a slot but say "I'll call you back to confirm"; decline to book; let it ring to voicemail. Each must produce a non-confirmed result.
