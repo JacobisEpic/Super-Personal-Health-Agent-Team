@@ -196,5 +196,6 @@ def test_health_or_request_mentions_are_refused(c, text):
 
 def test_passing_mention_does_not_change_patient_memory(c):
     before = c.get("/v1/profiles/sarah/memory", headers=as_user("sarah")).json()
-    say(c, "sarah", "sarah", "Actually, Daniel runs outside in the mornings, not me.", "daniel-runs").raise_for_status()
+    reply = say(c, "sarah", "sarah", "Actually, Daniel runs outside in the mornings, not me.", "daniel-runs").json()
+    assert "did not update memory" in reply["reply"]
     assert c.get("/v1/profiles/sarah/memory", headers=as_user("sarah")).json() == before

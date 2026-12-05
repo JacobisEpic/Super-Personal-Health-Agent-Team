@@ -147,6 +147,9 @@ class Service:
                             mids.append(add_memory(db, pid, source, fact.kind, fact.category, fact.canonical_key,
                                         fact.source_excerpt, {"frequency": fact.frequency,"time_window": fact.time_window}, fact.correction_of))
                         reply = self.render_reply(output, context, mids)
+                        if named and output.facts:
+                            reply = ("I did not update memory because this mentions another household member. "
+                                     "Restate it without their name to save it.")
                         status = "processed"
                         task = next((t for t in context["tasks"] if t["state"] == "PROPOSED"), None)
                         if output.reply == "coordinate" and output.tools and task:
