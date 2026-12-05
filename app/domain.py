@@ -89,6 +89,14 @@ class Confirmation(Action):
     task_id: Id
 
 
+class SlotChoice(Model):
+    slot_id: Id
+
+
+class ProviderStatus(Model):
+    status: Literal["online", "offline"]
+
+
 class Reset(Model):
     variant: Variant = "main"
 

@@ -12,7 +12,8 @@ from fastapi.staticfiles import StaticFiles
 
 from .access import ACT, VIEW, acting_user, authorize, household_view, relationship
 from .fixtures import pollen
-from .domain import Action, Advance, Approval, Chat, Confirmation, Event, Reset, Review
+from .coordination import coordinate, prepare_request, visit_summary
+from .domain import Action, Advance, Approval, Chat, Confirmation, Event, ProviderStatus, Reset, Review, SlotChoice
 from .model import LiveModel, MockModel
 from .service import Service
 from .store import PROFILES, connect, now, one, profile, rows, scoped
@@ -191,13 +192,62 @@ def create_app(path=None, provider=None, demo=None, interval=None, auth=None):
 
     @app.post("/v1/profiles/{pid}/tasks/{tid}/approve")
     def approve(pid: str, actor: Actor, tid: str, body: Approval):
-        who(actor, pid, ACT)
-        return app.state.service.transition(pid, tid, "APPROVED", body.client_action_id, body.expected_revision)
+        actor = who(actor, pid, ACT)
+        return app.state.service.transition(pid, tid, "APPROVED", body.client_action_id, body.expected_revision, actor)
 
     @app.post("/v1/profiles/{pid}/tasks/{tid}/dismiss")
     def dismiss(pid: str, actor: Actor, tid: str, body: Action):
-        who(actor, pid, ACT)
-        return app.state.service.transition(pid, tid, "DISMISSED", body.client_action_id)
+        actor = who(actor, pid, ACT)
+        return app.state.service.transition(pid, tid, "DISMISSED", body.client_action_id, actor=actor)
+
+    @app.post("/v1/profiles/{pid}/tasks/{tid}/coordinate")
+    def coordinate_task(pid: str, actor: Actor, tid: str):
+        """Read-only tools: provider, insurance, simulated eligibility and network, preferences, appointment options."""
+        actor = who(actor, pid)
+        with app.state.service.lock(pid), connect(path) as db:
+            return coordinate(db, pid, tid, actor)
+
+    @app.post("/v1/profiles/{pid}/tasks/{tid}/request")
+    def prepare(pid: str, actor: Actor, tid: str, body: SlotChoice):
+        """Prepare the exact request for review. Requires permission to act; approval is a separate step."""
+        actor = who(actor, pid, ACT)
+        with app.state.service.lock(pid), connect(path) as db:
+            shared = prepare_request(db, pid, tid, actor, body.slot_id)
+            return {"shared": shared, "task": task_detail(db, pid, tid)}
+
+    @app.get("/v1/profiles/{pid}/tasks/{tid}/request")
+    def request_state(pid: str, actor: Actor, tid: str):
+        who(actor, pid)
+        with connect(path) as db:
+            scoped(db, "tasks", pid, tid)
+            return {"request": one(db, "SELECT * FROM requests WHERE profile_id=? AND task_id=?", (pid, tid)),
+                    "tool_calls": rows(db, "SELECT * FROM tool_calls WHERE profile_id=? AND task_id=? ORDER BY rowid", (pid, tid))}
+
+    @app.get("/v1/profiles/{pid}/tasks/{tid}/visit-summary")
+    def summary(pid: str, actor: Actor, tid: str):
+        who(actor, pid)
+        with connect(path) as db:
+            return visit_summary(db, pid, tid)
+
+    @app.post("/v1/demo/slots/{slot_id}/unavailable")
+    def take_slot(slot_id: str):
+        """Presenter control: simulate another patient booking this time."""
+        require_demo()
+        with app.state.service.household(), connect(path) as db:
+            if not one(db, "SELECT id FROM slots WHERE id=? AND status='open'", (slot_id,)):
+                raise HTTPException(409, "Slot is not open")
+            db.execute("UPDATE slots SET status='unavailable' WHERE id=?", (slot_id,))
+            return {"slot_id": slot_id, "status": "unavailable"}
+
+    @app.post("/v1/demo/providers/{provider_id}/status")
+    def provider_status(provider_id: str, body: ProviderStatus):
+        """Presenter control: simulate a scheduling system outage and recovery."""
+        require_demo()
+        with connect(path) as db:
+            if not one(db, "SELECT id FROM providers WHERE id=?", (provider_id,)):
+                raise HTTPException(404, "Unknown provider")
+            db.execute("UPDATE providers SET status=? WHERE id=?", (body.status, provider_id))
+            return {"provider_id": provider_id, "status": body.status}
 
     @app.get("/v1/demo/state")
     def demo_state():

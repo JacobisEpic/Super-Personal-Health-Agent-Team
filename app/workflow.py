@@ -5,7 +5,8 @@ from hashlib import sha256
 from fastapi import HTTPException
 
 from .context import citation, matches_trigger
-from .store import encode, now, one, rows, scoped, uid
+from .coordination import submit_request
+from .store import add_memory, encode, now, one, rows, scoped, uid
 
 
 class EvidenceError(ValueError):
@@ -106,7 +107,12 @@ def task_detail(db, pid, tid):
     return task
 
 
-def act(db, pid, tid, action, client_id, expected_revision=None):
+def status_message(db, pid, tid, state, text, source_id=None):
+    db.execute("INSERT OR IGNORE INTO messages VALUES (?,?,?,?,?,?,?,?,?)", (uid("status"), pid, "assistant", text, now(db),
+               source_id, f"status-{tid}-{state}", "status", encode({"kind": "status", "task_id": tid, "state": state})))
+
+
+def act(db, pid, tid, action, client_id, expected_revision=None, actor="patient"):
     task = task_detail(db, pid, tid)
     if any(a["event_type"] == action and a["client_action_id"] == client_id for a in task["actions"]):
         return task
@@ -116,10 +122,14 @@ def act(db, pid, tid, action, client_id, expected_revision=None):
         raise HTTPException(409, "The proposed request changed. Inspect the updated draft before approving.")
     if action == "APPROVED" and not task["evidence_current"]:
         raise HTTPException(409, "Patient evidence changed. Review the updated report before approving.")
-    audit(db, pid, tid, action, "patient", client_id)
+    request = submit_request(db, pid, tid, actor) if action == "APPROVED" else None
+    audit(db, pid, tid, action, actor, client_id)
     if action == "APPROVED":
-        rid = audit(db, pid, tid, "REQUESTED", "simulated scheduling desk", client_id, {"draft": task["draft"]})
+        rid = audit(db, pid, tid, "REQUESTED", "simulated scheduling desk", client_id,
+                    {"draft": task["draft"], **({"shared": request["shared"]} if request else {})})
         db.execute("UPDATE tasks SET request_id=? WHERE profile_id=? AND id=?", (rid, pid, tid))
+        status_message(db, pid, tid, "REQUESTED", "I sent the approved request to the simulated scheduling desk. "
+                       "It stays pending until the office confirms.")
     return task_detail(db, pid, tid)
 
 
@@ -141,4 +151,7 @@ def apply_confirmation(db, source):
         audit(db, pid, task["id"], "CONFIRMED", "simulated scheduling desk", source["external_id"], payload)
         audit(db, pid, task["id"], "RESOLVED", "agent", source["external_id"], {"scope": "appointment arrangement only"})
         db.execute("UPDATE tasks SET resolution_event_id=? WHERE profile_id=? AND id=?", (source["id"], pid, task["id"]))
+        status_message(db, pid, task["id"], "CONFIRMED", payload["text"] + " I saved this appointment.", source["id"])
+    add_memory(db, pid, source, "semantic", "appointment", f'appointment_{plan["id"]}', payload["text"],
+               {"appointment_at": payload["appointment_at"]})
     db.execute("UPDATE plans SET resolution_event_id=? WHERE profile_id=? AND id=?", (source["id"], pid, plan["id"]))

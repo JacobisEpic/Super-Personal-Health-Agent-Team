@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from .access import MEMBERS, mentioned_members, relationship
 from .context import is_negated, retrieve
 from .domain import ChatOutput, ReviewOutput
+from .coordination import label, seed_directory
 from .fixtures import fixture, morning_environment, seed, upstream_due
 from .model import ModelFailure, correction
 from .store import (MORNING, PROFILES, add_memory, connect, encode, initialize, insert_event, now,
@@ -40,6 +41,8 @@ class Service:
                 existing = {r["id"] for r in db.execute("SELECT id FROM profiles")}
                 if missing := [pid for pid in PROFILES if pid not in existing]:
                     seed(db, state["variant"], demo, only=missing)  # A store created before these members existed.
+                if not one(db, "SELECT id FROM providers"):
+                    seed_directory(db)
             db.execute("UPDATE runs SET status='failed',summary='process_interrupted',finished_at=? WHERE status='running'", (utcnow(),))
 
     def lock(self, pid):
@@ -262,9 +265,9 @@ class Service:
                 injected = morning_environment(db, MORNING) if state["variant"] != "no_pollen" else []
             return {"clock": when, "injected_event_ids": injected, "runs": self.tick("demo_clock")}
 
-    def transition(self, pid, tid, action, client_id, expected_revision=None):
+    def transition(self, pid, tid, action, client_id, expected_revision=None, actor=None):
         with self.lock(pid), connect(self.path) as db:
-            return act(db, pid, tid, action, client_id, expected_revision)
+            return act(db, pid, tid, action, client_id, expected_revision, actor or pid)
 
     def confirm(self, body):
         pid, tid = body.profile_id, body.task_id
@@ -282,8 +285,15 @@ class Service:
             appointment_dt = datetime.combine(date, time(10, 30), zone)
             appointment = appointment_dt.isoformat()
             display_time = f"{appointment_dt.strftime('%B')} {appointment_dt.day} at {appointment_dt.strftime('%I:%M %p %Z').lstrip('0')}"
+            text = f"Simulated appointment confirmed for {display_time}."
+            request = one(db, "SELECT * FROM requests WHERE profile_id=? AND task_id=? AND status='submitted'", (pid, tid))
+            if request:
+                appointment = request["starts_at"]
+                text = f'Simulated confirmation: {request["shared"]["provider"]} confirmed {request["shared"]["patient"]} for {label(appointment)}.'
+                db.execute("UPDATE requests SET status='confirmed',updated_at=? WHERE task_id=?", (when, tid))
+                db.execute("UPDATE slots SET status='booked' WHERE id=?", (request["slot_id"],))
             event = fixture(pid, body.client_action_id, "mock_provider", "Simulated scheduling desk", "provider_confirmation",
-                            when, f"Simulated appointment confirmed for {display_time}.", task_id=tid,
+                            when, text, task_id=tid,
                             plan_item_id=task["plan_item_id"], appointment_at=appointment)
             source, _ = insert_event(db, event)
             apply_confirmation(db, source)

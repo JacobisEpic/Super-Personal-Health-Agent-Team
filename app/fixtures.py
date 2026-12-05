@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 from .access import MEMBERS
+from .coordination import seed_directory
 from .domain import Event
 from .store import MORNING, START, add_memory, encode, insert_event, one, utc
 
@@ -30,9 +31,10 @@ def seed(db, variant="main", demo=True, only=None):
     """Reset the whole owned store, or with `only`, add just those missing members and their fixtures."""
     # Called only for an owned store. Foreign keys keep the reset ordered and transactional.
     if only is None:
-        for table in ("actions", "tasks", "insights", "runs", "messages", "memory", "plans", "sources", "profiles", "settings"):
+        for table in ("requests", "tool_calls", "slots", "providers", "actions", "tasks", "insights", "runs", "messages", "memory", "plans", "sources", "profiles", "settings"):
             db.execute(f"DELETE FROM {table}")
         db.execute("INSERT INTO settings VALUES (1,?,?,?)", (START, variant, "demo" if demo else "wall"))
+        seed_directory(db)
     members = set(only or (pid for pid, _, _ in PROFILE_DATA))
     for pid, name, home in PROFILE_DATA:
         if pid not in members:
