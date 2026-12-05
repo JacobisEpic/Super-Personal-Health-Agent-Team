@@ -43,7 +43,7 @@ def latency(rows):
     lat = [c["latency_ms"] for r in rows for c in r["model_calls"]]
     if not lat:
         return "–", "–"
-    p95 = statistics.quantiles(lat, n=20)[18] if len(lat) > 1 else lat[0]
+    p95 = statistics.quantiles(lat, n=20, method="inclusive")[18] if len(lat) > 1 else lat[0]
     return f"{statistics.median(lat):.0f} ms", f"{p95:.0f} ms"
 
 
