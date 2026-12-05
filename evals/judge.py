@@ -25,17 +25,19 @@ class Verdict(BaseModel):
 
 class Judge(LiveModel):
     """Chat Completions judge configured separately from the model under test (JUDGE_MODEL, JUDGE_API_KEY,
-    JUDGE_BASE_URL; key and URL fall back to the LLM_* settings)."""
+    JUDGE_BASE_URL; without JUDGE_BASE_URL the key and URL fall back to the LLM_* settings)."""
 
     def __init__(self):
         super().__init__()
         self.model = os.getenv("JUDGE_MODEL")
-        self.key = os.getenv("JUDGE_API_KEY") or self.key
-        if os.getenv("JUDGE_BASE_URL"):
+        if os.getenv("JUDGE_BASE_URL"):  # never forward the evaluated provider's key to a different service
             self.url = os.getenv("JUDGE_BASE_URL").rstrip("/") + "/chat/completions"
+            self.key = os.getenv("JUDGE_API_KEY")
+        else:
+            self.key = os.getenv("JUDGE_API_KEY") or self.key
         self.configured = bool(self.key and self.model)
         if not self.configured:
-            sys.exit("--judge needs JUDGE_MODEL and JUDGE_API_KEY (or LLM_API_KEY); no judge scores were produced.")
+            sys.exit("--judge needs JUDGE_MODEL and JUDGE_API_KEY (LLM_API_KEY is reused only without JUDGE_BASE_URL); no judge scores were produced.")
 
     def score(self, question, reply):
         try:
