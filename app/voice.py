@@ -369,7 +369,7 @@ def _day(value, request, year_spoken):
         month = found and next((n for m, n in MONTHS.items() if m.startswith(found[1].lower()) and len(found[1]) >= 3), None)
         if not month:
             return None
-        year_spoken = year_spoken or bool(found[3])
+        year_spoken = bool(found[3])
         try:
             day = date(int(found[3] or request.current_date.year), month, int(found[2]))
         except ValueError:
