@@ -267,7 +267,7 @@ async function refresh() {
   el("clock-label").textContent = state.demo ? "Demo clock" : "Local review clock";
   el("controls").hidden = !state.demo;
   el("controls-link").hidden = !state.demo;
-  el("model").textContent = system.llm_mode === "mock" ? "MOCK · scripted model adapter" : "LIVE · " + (system.configured ? "configured model" : "configuration missing");
+  el("model").textContent = system.llm_mode === "mock" ? "MOCK · scripted model adapter" : "LIVE · " + (!system.configured ? "configuration missing" : system.llm_mode === "chatgpt" ? "using ChatGPT plan" : "configured model");
   el("worker").textContent = system.worker_error ? "Worker error · " + system.worker_error : system.worker_running ? "Worker running" : "Worker stopped";
   if (state.demo) el("variant-name").textContent = "Dataset · " + pretty(system.variant);
   lockInputs();
