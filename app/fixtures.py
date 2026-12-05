@@ -26,12 +26,17 @@ def morning_environment(db, when):
     return injected
 
 
-def seed(db, variant="main", demo=True):
+def seed(db, variant="main", demo=True, only=None):
+    """Reset the whole owned store, or with `only`, add just those missing members and their fixtures."""
     # Called only for an owned store. Foreign keys keep the reset ordered and transactional.
-    for table in ("actions", "tasks", "insights", "runs", "messages", "memory", "plans", "sources", "profiles", "settings"):
-        db.execute(f"DELETE FROM {table}")
-    db.execute("INSERT INTO settings VALUES (1,?,?,?)", (START, variant, "demo" if demo else "wall"))
+    if only is None:
+        for table in ("actions", "tasks", "insights", "runs", "messages", "memory", "plans", "sources", "profiles", "settings"):
+            db.execute(f"DELETE FROM {table}")
+        db.execute("INSERT INTO settings VALUES (1,?,?,?)", (START, variant, "demo" if demo else "wall"))
+    members = set(only or (pid for pid, _ in PROFILE_DATA))
     for pid, name in PROFILE_DATA:
+        if pid not in members:
+            continue
         next_review = MORNING if demo else (datetime.now(UTC) + timedelta(minutes=1)).isoformat()
         db.execute("INSERT INTO profiles VALUES (?,?,?,?,?,?,0)", (pid, "morgan", name, "America/New_York",
                    "New York", next_review))
@@ -59,22 +64,24 @@ def seed(db, variant="main", demo=True):
                       care_plan_items=[dict(external_item_id="followup-1", action_type="arrange_followup",
                       instruction="Arrange follow-up within 7 calendar days.", due_date="2026-04-15",
                       trigger_conditions=["nighttime symptoms return"])]))
-    for event in events:
+    for event in (e for e in events if e.profile_id in members):
         insert_event(db, event, event.external_id)
     for pid, sid, text in [("sarah", "msg_a_run", "I've started running outside most mornings lately."),
                            ("daniel", "msg_b_read", "I read a book every evening before bed."),
                            ("emma", "msg_c_soccer", "I play soccer after school on Tuesdays."),
                            ("ruth", "msg_d_walk", "I walk around the block after lunch most days.")]:
+        if pid not in members:
+            continue
         ev = fixture(pid, sid, "patient", "Patient conversation", "patient_observation", "2026-04-11T18:00:00-04:00", text)
         source, _ = insert_event(db, ev, sid)
         mid = add_memory(db, pid, source, "semantic", "routine", "regular_activity", text, {"extraction": "seeded"}, mid="mem_"+sid)
         db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,?)",
                    (sid, pid, "user", text, source["occurred_at"], sid, sid, "seeded", encode({"extracted_memory_ids":[mid]})))
-    if variant == "followup_confirmed":
+    if variant == "followup_confirmed" and only is None:
         plan = one(db, "SELECT id FROM plans WHERE profile_id='sarah'")
         ev = fixture("sarah", "provider_a_existing", "mock_provider", "Simulated scheduling desk", "provider_confirmation",
                      START, "Appointment confirmed for April 15 at 10:30 Eastern.", plan_item_id=plan["id"],
                      appointment_at="2026-04-15T10:30:00-04:00")
         record, _ = insert_event(db, ev, ev.external_id)
         db.execute("UPDATE plans SET resolution_event_id=? WHERE profile_id=? AND id=?", (record["id"], "sarah", plan["id"]))
-    db.execute("UPDATE profiles SET dirty=0")
+    db.execute(f"UPDATE profiles SET dirty=0 WHERE id IN ({','.join('?' * len(members))})", tuple(members))

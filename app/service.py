@@ -36,8 +36,10 @@ class Service:
                 seed(db, demo=demo)
             elif (state["mode"] == "demo") != demo:
                 raise RuntimeError("Demo and wall-clock modes require separate databases")
-            elif demo and len(PROFILES) != one(db, "SELECT COUNT(*) AS n FROM profiles")["n"]:
-                seed(db, state["variant"])  # A demo store created before household members were added.
+            else:
+                existing = {r["id"] for r in db.execute("SELECT id FROM profiles")}
+                if missing := [pid for pid in PROFILES if pid not in existing]:
+                    seed(db, state["variant"], demo, only=missing)  # A store created before these members existed.
             db.execute("UPDATE runs SET status='failed',summary='process_interrupted',finished_at=? WHERE status='running'", (utcnow(),))
 
     def lock(self, pid):
