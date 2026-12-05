@@ -336,7 +336,8 @@ def login(store, open_browser, port=DEFAULT_PORT, timeout=300, http=http_json):
     record = {"email": claims.get("email"), "issuer": ISSUER, "subject": claims["sub"], "client_id": client_id,
               "ext_agent_host_id": host_id}
     store._apply_tokens(record, tokens)
-    store.save(record)
+    with store.locked():  # an in-flight refresh of the old session must not overwrite this sign-in
+        store.save(record)
     if PLAN_SCOPE not in record["scopes"]:
         raise ChatGPTAuthError("plan_usage_not_granted", "Signed in, but ChatGPT plan usage was not authorized")
     return store.status()
