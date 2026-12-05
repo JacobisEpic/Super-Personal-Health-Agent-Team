@@ -124,9 +124,8 @@ def get_calendar_conflicts(db, pid, earliest, latest):
     """Whole days between two dates that a remembered statement rules out, each citing the memory it came from."""
     busy = []
     for memory in get_scheduling_preferences(db, pid):
-        if not UNAVAILABLE.search(memory["content"]):
-            continue
-        days = {i for i, name in enumerate(WEEKDAYS) if re.search(rf"\b{name}s?\b", memory["content"], re.I)}
+        days = {i for clause in re.split(r"[.;,]|\bbut\b", memory["content"]) if UNAVAILABLE.search(clause)
+                for i, name in enumerate(WEEKDAYS) if re.search(rf"\b{name}s?\b", clause, re.I)}
         day = earliest
         while day <= latest:
             if day.weekday() in days:

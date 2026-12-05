@@ -13,7 +13,7 @@ from fastapi import HTTPException
 
 from .coordination import PROVIDERS, label
 from .fixtures import fixture
-from .store import calendar_offset, connect, encode, now, one, profile, rows, uid, utcnow
+from .store import calendar_offset, connect, encode, now, one, profile, rows, scoped, uid, utcnow
 from .voice import (CONSTRAINT_REASONS, AppointmentRequest, CallLedger, CallStarted, VoiceAmbiguous, VoiceClient, VoiceConfig,
                     VoiceDuplicate, VoiceError, analysis_ready, evaluate, mask, place_call)
 from .store import insert_event
@@ -139,7 +139,8 @@ def call_request(db, pid, request):
     at = datetime.fromisoformat(request["starts_at"]).astimezone(zone)
     exact = f"{at:%A}, {at:%B} {at.day}, {at.year} at {at:%I:%M %p}".replace(" 0", " ")
     return AppointmentRequest(
-        **common, preferred_window=exact, earliest_date=today, latest_date=today + timedelta(days=365), weekdays_only=False,
+        **common, preferred_window=exact, follow_up_deadline=date.fromisoformat(scoped(db, "tasks", pid, request["task_id"])["due_date"]),
+        earliest_date=today, latest_date=today + timedelta(days=365), weekdays_only=False,
         earliest_time=time(0), latest_time=time(23, 59),
         scheduling_constraints=f"Only {exact}. Any other time needs the family's approval before it is booked.")
 

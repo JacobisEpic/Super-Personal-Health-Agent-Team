@@ -159,7 +159,7 @@ class Proposal(Model):
     kind: Literal["care_gap"]
     action_type: Literal["arrange_followup"]
     plan_item_id: Id
-    evidence: list[Reference] = Field(min_length=1, max_length=8)
+    evidence: list[Reference] = Field(min_length=1, max_length=10)
 
 
 class ReviewOutput(Model):

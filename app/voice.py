@@ -154,6 +154,7 @@ class AppointmentRequest(Strict):
     calendar_conflicts: str = Field(default="None on file", max_length=600)
     remembered_preferences: str = Field(default="None on file", max_length=400)
     scheduling_constraints: str = Field(default="", max_length=400)
+    follow_up_deadline: date | None = None  # The clinician's deadline when it differs from the last authorized date.
 
     @model_validator(mode="after")
     def check_window(self):
@@ -165,7 +166,7 @@ class AppointmentRequest(Strict):
         return self
 
     def dynamic_variables(self):
-        d = self.current_date
+        d, due = self.current_date, self.follow_up_deadline or self.latest_date
         return {"patient_name": self.patient_name, "provider_name": self.provider_name,
                 "appointment_reason": self.appointment_reason, "preferred_window": self.preferred_window,
                 "caregiver_name": self.caregiver_name, "current_date": f"{d:%B} {d.day}, {d.year}", "timezone": self.timezone,
@@ -174,7 +175,7 @@ class AppointmentRequest(Strict):
                 f"{self.preferred_window}, {self.earliest_date:%B} {self.earliest_date.day} through {self.latest_date:%B} "
                 f"{self.latest_date.day}, between {self.earliest_time:%I:%M %p} and {self.latest_time:%I:%M %p}",
                 "calendar_conflicts": self.calendar_conflicts,
-                "follow_up_deadline": f"{self.latest_date:%A}, {self.latest_date:%B} {self.latest_date.day}, {self.latest_date.year}"}
+                "follow_up_deadline": f"{due:%A}, {due:%B} {due.day}, {due.year}"}
 
     def violations(self, when):
         """Why a confirmed time is outside what was authorized; empty when it is inside."""
@@ -584,6 +585,9 @@ def evaluate(conversation, request, started, agent_id=None):
         reasons.append("no_explicit_receptionist_confirmation")
     elif day and (named := {w for w in WEEKDAYS if re.search(rf"\b{w}\b", excerpt, re.I)}) and WEEKDAYS[day.weekday()] not in named:
         reasons.append("transcript_names_a_different_day")
+    elif at and (said := {t for t in (_clock(m) for m in re.findall(r"\b\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)", excerpt, re.I)) if t}) \
+            and at not in said:
+        reasons.append("transcript_names_a_different_time")
     fields = dict(appointment_date=day, appointment_time=at, appointment_timezone=zone,
                   confirmation_reference=_text(data.get("confirmation_reference")), evidence_excerpt=excerpt)
     return AppointmentOutcome(status="review_required" if reasons else "confirmed", reasons=reasons, **fields, **base)

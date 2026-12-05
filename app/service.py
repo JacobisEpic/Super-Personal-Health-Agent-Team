@@ -18,7 +18,7 @@ from .model import ModelFailure, correction
 from .store import (MORNING, PROFILES, add_memory, calendar_offset, connect, encode, initialize, insert_event, now,
                     one, plan_id, profile, scoped, shift, uid, utc, utcnow)
 from .voice_transport import call_request, decide, evidence as voice_evidence
-from .workflow import VOICE_SOURCE, EvidenceError, act, apply_confirmation, propose, task_detail
+from .workflow import CAREGIVER_SOURCE, VOICE_SOURCE, EvidenceError, act, apply_confirmation, propose, task_detail
 
 URGENT = re.compile(r"\b(can(?:not|'t|’t) breathe|struggling to breathe|gasping for (?:air|breath)|"
                     r"severe (?:difficulty breathing|trouble breathing|shortness of breath|chest pain)|can barely breathe)\b", re.I)
@@ -71,8 +71,8 @@ class Service:
 
     def ingest(self, event):
         pid = event.profile_id
-        if event.source_name == VOICE_SOURCE:
-            raise HTTPException(422, "Phone confirmations are recorded only by the call transport")
+        if event.source_name == VOICE_SOURCE or event.source_name.startswith(CAREGIVER_SOURCE):
+            raise HTTPException(422, "Phone confirmations and caregiver conversations are recorded only by STAR itself")
         with self.lock(pid), connect(self.path) as db:
             source, created = insert_event(db, event)
             if created:

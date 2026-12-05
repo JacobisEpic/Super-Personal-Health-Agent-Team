@@ -59,7 +59,7 @@ def test_sync_is_idempotent_and_background_review_posts_one_proactive_message(c)
     assert len(proactive) == 1 and proactive[0]["result"]["task_id"] == task["id"]
     text, cited = proactive[0]["content"], proactive[0]["result"]["evidence_ids"]
     # Grounded in Emily's stored observations and Dr. Rivera's plan, quoted with their dates; no clinical conclusion.
-    assert "“Mom was more confused this afternoon than she usually is.” (April 4)" in text and "visit on April 3" in text
+    assert "“Mom was more confused this afternoon than she usually is.” (April 4)" in text and "At Grace's visit on April 3, Riverside Primary Care recorded this plan" in text
     assert "caregiver-reported difficulties with memory or daily functioning increase" in text and "due by 2026-04-21" in text
     assert not any(w in text.lower() for w in ("progress", "worsen", "diagnos", "decline", "dementia"))
     assert cited == ["rec_r_visit", "hist_g_01", "hist_g_02", "hist_g_03", "hist_g_05", "hist_g_07"] or set(cited) == {

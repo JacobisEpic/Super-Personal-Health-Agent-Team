@@ -33,7 +33,7 @@ def test_scripted_run_records_metadata_and_labels_mode(tmp_path):
     code = run.main(["--only", "clinical_grounding,proactive_recommendation,duplicate_appointment_prevention", "--out", str(tmp_path)])
     report, = tmp_path.glob("*-mock.md")
     results = [json.loads(line) for line in next(tmp_path.glob("*-mock.jsonl")).read_text().splitlines()]
-    assert code in (0, 1) and len(results) == 16
+    assert code in (0, 1) and len(results) == 17
     assert "SCRIPTED (MockModel heuristics" in report.read_text() and "not clinical validation" in report.read_text()
     for r in results:
         assert r["provider"] == "mock" and r["prompt_version"] == run.PROMPT_VERSION and r["latency_ms"] >= 0

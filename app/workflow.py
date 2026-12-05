@@ -66,8 +66,8 @@ def propose(db, pid, run_id, candidate, context):
             t = datetime.fromisoformat(value).astimezone(ZONE)
             return f"{t:%B} {t.day}"
         said = "; ".join(f'“{e["excerpt"]}” ({day(e["occurred_at"])})' for e in sorted(reports, key=lambda e: e["occurred_at"]))
-        summary = (f'Since {first}\'s visit on {day(instruction["occurred_at"])}, you have told me: {said}. '
-                   f'{instruction["source_name"]} recorded this plan at that visit: “{plan["instruction"]}” '
+        summary = (f'You have told me these things about {first}: {said}. '
+                   f'At {first}\'s visit on {day(instruction["occurred_at"])}, {instruction["source_name"]} recorded this plan: “{plan["instruction"]}” '
                    f'No follow-up is confirmed in the available records, and the plan is due by {plan["due_date"]}. '
                    f'I can\'t say what these changes mean; that is for the clinician to assess.')
         draft = (f'{first}\'s care plan asks for a follow-up visit if caregiver-reported difficulties increase. '
