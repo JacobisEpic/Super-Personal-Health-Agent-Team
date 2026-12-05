@@ -3,6 +3,7 @@
 Each tool takes a patient the caller already authorized, validates its inputs, records its result in `tool_calls`
 and returns plain data. Eligibility and network checks are separate simulated results; nothing is a real integration.
 """
+import re
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -29,9 +30,10 @@ COVERAGE = {
 SLOTS = [("slot_rv_1", "prov_rivera", "2026-04-16T15:30:00-04:00"), ("slot_rv_2", "prov_rivera", "2026-04-17T09:00:00-04:00"),
          ("slot_rv_3", "prov_rivera", "2026-04-20T08:30:00-04:00"), ("slot_rv_4", "prov_rivera", "2026-04-22T13:00:00-04:00"),
          ("slot_ch_1", "prov_chen", "2026-04-15T10:30:00-04:00"), ("slot_ch_2", "prov_chen", "2026-04-15T16:00:00-04:00")]
-# A structured stand-in for a connected calendar: weekly commitments (weekday 0 is Monday). Nothing is queried live,
-# and only the busy times, never the titles, are shared outside the household.
-CALENDAR = {"grace": [{"title": "Community garden volunteer shift", "weekday": 3, "start": "08:00", "end": "12:00"}]}
+# Days a caregiver or patient has said they cannot do, read from remembered scheduling preferences. No calendar is
+# connected and none is queried: the only source is what was said in conversation, cited by its memory.
+UNAVAILABLE = re.compile(r"\b(unavailable|not available|can(?:not|'t|’t| not)|busy|(?:not|isn't|isn’t|aren't|aren’t) free)\b", re.I)
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 READ_TOOLS = ("get_primary_care_provider", "get_insurance_coverage", "check_eligibility", "check_network",
               "get_scheduling_preferences", "find_appointments")
 
@@ -118,23 +120,23 @@ def find_appointments(db, pid, provider_id, due_date, preferences):
     return {"status": "available" if options else "none_available", "options": options}
 
 
-def span(start, end):
-    a, b = datetime.fromisoformat(start).astimezone(ZONE), datetime.fromisoformat(end).astimezone(ZONE)
-    return f"{a:%A}, {a:%B} {a.day} from {a:%I:%M %p} to {b:%I:%M %p}".replace(" 0", " ")
-
-
 def get_calendar_conflicts(db, pid, earliest, latest):
-    """Busy times between two dates from the synthetic calendar on file."""
-    if pid not in CALENDAR:
-        return {"status": "not_connected", "busy": [], "simulated": True}
-    busy, day = [], earliest
-    while day <= latest:
-        for entry in CALENDAR[pid]:
-            if day.weekday() == entry["weekday"]:
-                start, end = (datetime.combine(day, time.fromisoformat(entry[k]), ZONE).isoformat() for k in ("start", "end"))
-                busy.append({"title": entry["title"], "starts_at": start, "ends_at": end, "label": span(start, end)})
-        day += timedelta(days=1)
-    return {"status": "on_file", "busy": busy, "simulated": True}
+    """Whole days between two dates that a remembered statement rules out, each citing the memory it came from."""
+    busy = []
+    for memory in get_scheduling_preferences(db, pid):
+        if not UNAVAILABLE.search(memory["content"]):
+            continue
+        days = {i for i, name in enumerate(WEEKDAYS) if re.search(rf"\b{name}s?\b", memory["content"], re.I)}
+        day = earliest
+        while day <= latest:
+            if day.weekday() in days:
+                start = datetime.combine(day, time(0), ZONE)
+                busy.append({"starts_at": start.isoformat(), "ends_at": (start + timedelta(days=1)).isoformat(),
+                             "label": f"{day:%A}, {day:%B} {day.day} (all day)", "reason": memory["content"],
+                             "memory_id": memory["memory_id"], "source_id": memory["source_id"]})
+            day += timedelta(days=1)
+    busy.sort(key=lambda b: b["starts_at"])
+    return {"status": "from_memory" if busy else "none_on_file", "busy": busy}
 
 
 def scheduling_constraints(db, pid, task):
