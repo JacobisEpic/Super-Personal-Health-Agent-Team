@@ -2,7 +2,7 @@
 name = "continuum-health-agent"
 version = "0.1.0"
 requires-python = ">=3.11,<3.15"
-dependencies = ["fastapi==0.118.3", "uvicorn>=0.30,<1"]
+dependencies = ["fastapi>=0.135,<0.136", "pydantic>=2.10,<3", "uvicorn>=0.30,<1"]
 
 [dependency-groups]
 dev = ["pytest>=8,<10", "httpx==0.28.1"]

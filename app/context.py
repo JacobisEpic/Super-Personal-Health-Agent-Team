@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -30,6 +31,22 @@ def retrieve(db, pid):
                               "time": s["occurred_at"], "text": s["payload"]["text"]} for sid, s in sources.items()}}
 
 
-def citation(context, sid, role):
+def citation(context, sid, role, fact=None):
     s = context["sources"][sid]
-    return {"id": sid, "role": role, "source_name": s["name"], "excerpt": s["text"], "occurred_at": s["time"]}
+    return {"id": sid, "role": role, "source_name": s["name"], "excerpt": fact["source_excerpt"] if fact else s["text"],
+            "occurred_at": s["time"], **({"memory_id": fact["id"]} if fact else {})}
+
+
+def matches_trigger(conditions, report):
+    """A conservative guard for the supported action: require a documented cue in the report."""
+    def terms(text):
+        text = re.sub(r"\b(woke (?:me )?up|waking (?:me )?up|at night|last night|overnight|"
+                      r"during the night|in the middle of the night|awakened from sleep)\b", "nighttime", text.lower())
+        return {w.removesuffix("s") for w in re.findall(r"[a-z]{3,}", text)} - {
+            "symptom", "return", "recur", "again", "reported", "new", "the", "and", "patient", "with", "occur"}
+    observed = terms(report)
+    for condition in conditions:
+        required = terms(condition)
+        if required and required <= observed:
+            return True
+    return False

@@ -1,5 +1,5 @@
 from contextlib import ExitStack, contextmanager
-from datetime import UTC, datetime, time, timedelta
+from datetime import datetime, time, timedelta
 import re
 from threading import RLock
 from time import monotonic
@@ -13,11 +13,11 @@ from .domain import ChatOutput, ReviewOutput
 from .fixtures import fixture, pollen, seed
 from .model import ModelFailure, correction
 from .store import (MORNING, PROFILES, add_memory, connect, encode, initialize, insert_event, now,
-                    one, profile, rows, scoped, uid, utc, utcnow)
+                    one, plan_id, profile, scoped, uid, utc, utcnow)
 from .workflow import EvidenceError, act, apply_confirmation, propose, task_detail
 
 URGENT = re.compile(r"\b(can(?:not|'t|’t) breathe|struggling to breathe|gasping for (?:air|breath)|"
-                    r"severe (?:difficulty breathing|shortness of breath|chest pain)|can barely breathe)\b", re.I)
+                    r"severe (?:difficulty breathing|trouble breathing|shortness of breath|chest pain)|can barely breathe)\b", re.I)
 SAFETY_REPLY = "If you are having severe trouble breathing or another medical emergency now, call 911 or your local emergency number immediately."
 
 
@@ -48,6 +48,8 @@ class Service:
 
     def reset(self, variant):
         with self.household(), connect(self.path) as db:
+            if not self.demo or db.execute("PRAGMA application_id").fetchone()[0] != 1129270868:
+                raise HTTPException(409, "Reset requires an owned synthetic demo database")
             seed(db, variant)
             return {"status": "reset", "profile_ids": list(PROFILES), "clock": now(db), "variant": variant}
 
@@ -64,7 +66,9 @@ class Service:
                                event.payload.text, {}, prev["id"])
                 elif event.event_type == "patient_observation":
                     add_memory(db, pid, source, "episodic", "observation", source["id"], event.payload.text, {})
-            return {"event_id": source["id"], "created": created, "review_status":
+            return {"event_id": source["id"], "created": created, "plan_items": {
+                    item.external_item_id: plan_id(pid, event.source_name, event.external_id, item.external_item_id)
+                    for item in event.payload.care_plan_items}, "review_status":
                     ("next_scheduled_review" if self.demo else "queued") if created else "replayed"}
 
     def chat(self, pid, body):
@@ -94,6 +98,13 @@ class Service:
                         evidence = output.reply_evidence_ids
                         if any(sid not in context["sources"] for sid in evidence):
                             raise EvidenceError("reply_evidence_outside_context")
+                        if any(q.source_id not in evidence or q.excerpt not in context["sources"][q.source_id]["text"]
+                               for q in output.quotations):
+                            raise EvidenceError("unsupported_answer_excerpt")
+                        if output.reply == "care_status":
+                            plan_ids = {task["plan_item_id"] for task in context["tasks"]}
+                            evidence = [p["source_id"] for p in context["plans"] if p["id"] in plan_ids]
+                            evidence.extend(t["resolution_event_id"] for t in context["tasks"] if t["resolution_event_id"])
                         seen = set()
                         for fact in output.facts:
                             if fact.source_excerpt not in body.message or any(
@@ -113,6 +124,8 @@ class Service:
                                         fact.source_excerpt, {"frequency": fact.frequency,"time_window": fact.time_window}, fact.correction_of))
                         reply = self.render_reply(output, context, mids)
                         status = "processed"
+                    if mids:
+                        db.execute("UPDATE profiles SET dirty=1 WHERE id=?", (pid,))
                     result = {"message_id": source["id"], "reply": reply, "evidence_ids": evidence,
                               "extracted_memory_ids": mids, "extraction_status": status}
                     db.execute("UPDATE messages SET result=?,processing_status=? WHERE profile_id=? AND id=?",
@@ -128,8 +141,9 @@ class Service:
     @staticmethod
     def render_reply(output, context, mids):
         if output.reply == "recall" and output.reply_evidence_ids:
-            return "\n".join(f'{context["sources"][i]["name"]} recorded: “{context["sources"][i]["text"]}”'
-                             for i in output.reply_evidence_ids)
+            excerpts = [(q.source_id, q.excerpt) for q in output.quotations] or [
+                (i, context["sources"][i]["text"]) for i in output.reply_evidence_ids]
+            return "\n".join(f'{context["sources"][sid]["name"]} recorded: “{text}”' for sid, text in excerpts)
         if output.reply == "care_status" and context["tasks"]:
             return "\n".join(f'Follow-up arrangement due {t["due_date"]}: {t["state"].lower()}.'
                              for t in context["tasks"])
@@ -149,6 +163,13 @@ class Service:
                            initiator, utcnow(), context["as_of"], "running", self.model.mode,
                            encode(sorted(context["sources"])), "Retrieving and reviewing evidence", "[]", "[]"))
             ids, tids = [], []
+
+            def finish(db, status, summary):
+                db.execute("""UPDATE runs SET status=?,summary=?,finished_at=?,latency_ms=?,insight_ids=?,task_ids=?
+                              WHERE profile_id=? AND id=?""", (status, summary, utcnow(), round((monotonic()-started)*1000),
+                                                               encode(ids), encode(tids), pid, rid))
+                return {"run_id": rid, "status": status, "summary": summary, "insight_ids": ids, "task_ids": tids}
+
             try:
                 output = ReviewOutput.model_validate(self.model.review(context))
                 with connect(self.path) as db:
@@ -157,18 +178,17 @@ class Service:
                         if changed:
                             ids.append(changed[0])
                             tids.append(changed[1])
-                status = "accepted" if ids else "no_op"
-                summary = "Validated cited records and saved care action" if ids else "No new supported care action"
+                    if ids:
+                        return finish(db, "accepted", "Validated cited records and saved care action")
+                    return finish(db, "no_op", "No new supported care action")
             except (ModelFailure, ValidationError, EvidenceError) as exc:
-                status = "failed" if isinstance(exc, ModelFailure) else "rejected"
-                summary = "model_unavailable_or_invalid" if status == "failed" else (
-                    str(exc) if isinstance(exc, EvidenceError) else "invalid_proposal_schema")
-                ids, tids = [], []
-            with connect(self.path) as db:
-                db.execute("""UPDATE runs SET status=?,summary=?,finished_at=?,latency_ms=?,insight_ids=?,task_ids=?
-                              WHERE profile_id=? AND id=?""", (status, summary, utcnow(), round((monotonic()-started)*1000),
-                                                               encode(ids), encode(tids), pid, rid))
-            return {"run_id": rid, "status": status, "summary": summary, "insight_ids": ids, "task_ids": tids}
+                # All candidate writes rolled back together, including earlier accepted candidates.
+                ids.clear()
+                tids.clear()
+                with connect(self.path) as db:
+                    if isinstance(exc, ModelFailure):
+                        return finish(db, "failed", "model_unavailable_or_invalid")
+                    return finish(db, "rejected", str(exc) if isinstance(exc, EvidenceError) else "invalid_proposal_schema")
 
     def tick(self, initiator="worker"):
         results = []

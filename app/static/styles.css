@@ -122,3 +122,15 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .77rem; backgro
   #messages { min-height: 100px; }
   textarea { font-size: 16px; }
 }
+
+.controls-link { color: var(--muted); font-size: .77rem; text-underline-offset: 3px; }
+@media (max-width: 760px) {
+  .synthetic { white-space: nowrap; }
+  .clock-block { column-gap: 9px; }
+  .brand { gap: 6px; }
+}
+@media (max-width: 380px) {
+  .top-inner { flex-wrap: wrap; padding-block: 9px; }
+  .profile-picker { flex-basis: 100%; }
+  .profile-picker > span { display: inline; }
+}

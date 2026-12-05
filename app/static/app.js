@@ -1,7 +1,7 @@
 "use strict";
 
 const el = id => document.getElementById(id);
-const state = {profile: "", name: "", generation: 0, request: 0, busy: false, demo: true, previous: {}, sourceRequest: 0};
+const state = {profile: "", name: "", generation: 0, request: 0, busy: false, demo: true, previous: {}, sourceRequest: 0, draft: null, polling: false};
 const sections = ["records", "timeline", "messages", "memory", "insights", "tasks", "runs"];
 const counts = ["record-count", "memory-count", "inbox-count", "task-count"];
 const stamp = (value, full = false) => new Intl.DateTimeFormat("en-US", {
@@ -157,8 +157,13 @@ function renderInsights(data) {
   el("inbox-count").textContent = data.length;
   return data.length ? data.map(i => {
     const c = node("article", undefined, "item");
-    c.append(label("Agent inference"), node("h3", i.title), para(i.summary), small(i.uncertainty),
-      para("Next action · " + i.proposed_action), small("Arrangement · " + humanState(i.task_state)));
+    c.append(label("Agent inference"), small("Reviewed " + stamp(i.created_at, true)));
+    if (i.task_state === "PROPOSED" && i.evidence_current) {
+      c.append(node("h3", i.title), para(i.summary), small(i.uncertainty), para("Proposed action · " + i.proposed_action));
+    } else {
+      const title = i.task_state === "PROPOSED" ? "Patient report corrected" : humanState(i.task_state);
+      c.append(node("h3", title), details("Original review", para(i.summary), small(i.uncertainty)));
+    }
     const refs = details("Supporting evidence (" + i.evidence.length + ")");
     for (const e of i.evidence) {
       const row = node("div");
@@ -177,8 +182,9 @@ function renderTasks(data) {
     c.append(label(humanState(t.state), t.state === "PROPOSED"), node("h3", t.title),
       small("Due " + t.due_date), details("Simulated request draft", para(t.draft)));
     const row = node("div", undefined, "stack-actions");
+    if (t.state === "PROPOSED" && !t.evidence_current) c.append(para("A supporting report was corrected. Review the new evidence before approval."));
     for (const [route, title] of [["approve", "Approve simulated request"], ["dismiss", "Dismiss"]]) {
-      if (t.state === "PROPOSED") row.append(button(title, () => action(async () => {
+      if (t.state === "PROPOSED" && (route === "dismiss" || t.evidence_current)) row.append(button(title, () => action(async () => {
         await api("/v1/profiles/" + state.profile + "/tasks/" + t.id + "/" + route, {client_action_id: route + "-" + t.id});
         return route === "approve" ? "Approved. A simulated request was recorded." : "Task dismissed.";
       }), route === "approve" ? "primary" : ""));
@@ -229,6 +235,7 @@ async function refresh() {
   el("clock").textContent = stamp(system.clock || new Date(), true);
   el("clock-label").textContent = state.demo ? "Demo clock" : "Local review clock";
   el("controls").hidden = !state.demo;
+  el("controls-link").hidden = !state.demo;
   el("model").textContent = system.llm_mode === "mock" ? "MOCK · scripted model adapter" : "LIVE · " + (system.configured ? "configured model" : "configuration missing");
   el("worker").textContent = system.worker_error ? "Worker error · " + system.worker_error : system.worker_running ? "Worker running" : "Worker stopped";
   if (state.demo) el("variant-name").textContent = "Dataset · " + pretty(system.variant);
@@ -238,6 +245,7 @@ async function refresh() {
 async function changeProfile() {
   state.generation++;
   state.previous = {};
+  state.draft = null;
   state.profile = el("profile").value;
   state.name = el("profile").selectedOptions[0].textContent;
   el("heading").textContent = state.name.split(" ")[0] + "’s care workspace";
@@ -261,9 +269,11 @@ el("chat-form").onsubmit = e => {
   e.preventDefault();
   const text = el("message").value.trim();
   if (!text) return;
-  const id = crypto.randomUUID();
+  const id = state.draft?.text === text ? state.draft.id : crypto.randomUUID();
+  state.draft = {text, id};
   action(async () => {
     const reply = await postChat(text, id);
+    state.draft = null;
     el("message").value = "";
     return reply.extraction_status === "safety_routed" ? reply.reply : "Message saved.";
   });
@@ -284,6 +294,7 @@ el("reset-form").onsubmit = e => {
   e.preventDefault();
   action(async () => {
     await api("/v1/demo/reset", {variant: el("variant").value});
+    state.draft = null;
     el("message").value = "";
     return "Synthetic dataset reset.";
   });
@@ -296,7 +307,12 @@ async function start() {
   el("profile").disabled = false;
   await changeProfile();
   setInterval(() => {
-    if (!state.busy && !document.hidden) refresh().catch(e => notify(e.message, true));
+    if (state.busy || state.polling || document.hidden) return;
+    const generation = state.generation;
+    state.polling = true;
+    refresh().catch(e => {
+      if (generation === state.generation) notify(e.message, true);
+    }).finally(() => { state.polling = false; });
   }, 2500);
 }
 start().catch(e => notify(e.message, true));

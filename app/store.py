@@ -3,7 +3,7 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from fastapi import HTTPException
 
@@ -51,6 +51,10 @@ CREATE TABLE IF NOT EXISTS actions (
 
 def uid(prefix):
     return f"{prefix}_{uuid4().hex}"
+
+
+def plan_id(pid, source_name, external_id, item_id):
+    return "plan_" + uuid5(NAMESPACE_URL, encode([pid, source_name, external_id, item_id])).hex
 
 
 def utcnow():
@@ -152,7 +156,7 @@ def insert_event(db, event, stable_id=None):
                event.external_id, event.event_type, when, utcnow(), encode(payload)))
     source = scoped(db, "sources", pid, sid)
     for item in event.payload.care_plan_items:
-        db.execute("INSERT INTO plans VALUES (?,?,?,?,?,?,?,NULL)", (uid("plan"), pid, sid, item.instruction,
+        db.execute("INSERT INTO plans VALUES (?,?,?,?,?,?,?,NULL)", (plan_id(pid, event.source_name, event.external_id, item.external_item_id), pid, sid, item.instruction,
                    item.action_type, item.due_date.isoformat(), encode(item.trigger_conditions)))
     if event.source_type == "ehr":
         add_memory(db, pid, source, "clinical", event.event_type, sid, payload["text"], {})

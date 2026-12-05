@@ -97,14 +97,21 @@ class Fact(Model):
     correction_of: Id | None = None
 
 
+class Quotation(Model):
+    source_id: Id
+    excerpt: Text
+
+
 class ChatOutput(Model):
     facts: list[Fact] = Field(max_length=5)
     reply: Literal["recall", "recorded", "unknown", "care_status", "acknowledge"]
     reply_evidence_ids: list[Id] = Field(max_length=10)
+    quotations: list[Quotation] = Field(default_factory=list, max_length=5)
 
 
 class Reference(Model):
     id: Id
+    memory_id: Id | None = None
     role: Literal["clinician_instruction", "patient_report", "possible_context"]
 
 

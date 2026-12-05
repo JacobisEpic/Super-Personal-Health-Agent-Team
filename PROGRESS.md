@@ -9,3 +9,7 @@
 - Browser verification and teammate handoff remain pending.
 - Headless Chrome passed the reference workflow at 1440 by 940 and 390 by 844, including evidence inspection, reload, profile switching and the approval lifecycle.
 - Visual review found the resolved inbox still displayed its historical recommendation as current. Correcting this before handoff.
+- Regression tests reproduced and then verified fixes for stale consent after correction, unrelated or negated symptoms, future provider confirmations and unstable fixture plan identifiers.
+- A second condition and a newly ingested plan exercised the same action workflow without changing the engine.
+- The provider request/response boundary, malformed JSON, invalid schemas, unsupported answer excerpts and timeout handling were tested with a stub transport.
+- 31 offline tests passed with warnings treated as errors. The separate live smoke command exited 2 before any request because credentials were unavailable.

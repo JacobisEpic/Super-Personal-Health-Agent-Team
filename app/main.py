@@ -15,7 +15,7 @@ from .domain import Action, Advance, Chat, Confirmation, Event, Reset, Review
 from .model import LiveModel, MockModel
 from .service import Service
 from .store import PROFILES, connect, now, one, profile, rows, scoped
-from .workflow import task_detail
+from .workflow import evidence_current, task_detail
 
 STATIC = Path(__file__).parent / "static"
 Limit = Annotated[int, Query(ge=1, le=100)]
@@ -135,9 +135,11 @@ def create_app(path=None, provider=None, demo=None, interval=None):
     def insights(pid: str, limit: Limit = 30):
         with connect(path) as db:
             profile(db, pid)
-            return rows(db, """SELECT i.*,t.state AS task_state,t.due_date,t.id AS task_id FROM insights i
+            items = rows(db, """SELECT i.*,t.state AS task_state,t.due_date,t.id AS task_id FROM insights i
                             JOIN tasks t ON t.profile_id=i.profile_id AND t.plan_item_id=i.plan_item_id
                             WHERE i.profile_id=? ORDER BY i.rowid DESC LIMIT ?""", (pid, limit))
+
+            return [{**i, "evidence_current": evidence_current(db, pid, i["evidence"])} for i in items]
 
     @app.get("/v1/profiles/{pid}/tasks")
     def tasks(pid: str, limit: Limit = 30):

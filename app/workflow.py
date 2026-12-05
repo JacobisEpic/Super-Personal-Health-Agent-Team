@@ -3,7 +3,7 @@ from datetime import datetime
 
 from fastapi import HTTPException
 
-from .context import citation
+from .context import citation, matches_trigger
 from .store import encode, now, one, rows, scoped, uid
 
 
@@ -19,21 +19,24 @@ def validate_candidate(candidate, context):
     sources = context["sources"]
     if len(set(source_ids)) != len(source_ids) or any(sid not in sources for sid in source_ids):
         raise EvidenceError("evidence_outside_retrieval_or_repeated")
-    facts = {f["source_id"]: f for f in context["facts"]}
     instructions = [r.id for r in candidate.evidence if r.role == "clinician_instruction"]
-    reports = [r.id for r in candidate.evidence if r.role == "patient_report"]
-    if instructions != [plan["source_id"]] or not reports:
+    if instructions != [plan["source_id"]] or not any(r.role == "patient_report" for r in candidate.evidence):
         raise EvidenceError("missing_instruction_or_patient_report")
-    for sid in reports:
-        if sid not in facts or facts[sid]["category"] != "symptom" or sources[sid]["type"] != "patient":
-            raise EvidenceError("unsupported_symptom_evidence")
+    evidence = []
     for ref in candidate.evidence:
-        if ref.role == "possible_context" and not (
-            sources[ref.id]["type"] == "environment" or
-            ref.id in facts and facts[ref.id]["category"] in {"clinical_fact", "routine"}
-        ):
-            raise EvidenceError("unsupported_context_evidence")
-    evidence = [citation(context, r.id, r.role) for r in candidate.evidence]
+        fact = None
+        if ref.role == "patient_report" or (ref.role == "possible_context" and sources[ref.id]["type"] != "environment"):
+            categories = {"symptom"} if ref.role == "patient_report" else {"clinical_fact", "routine"}
+            matches = [f for f in context["facts"] if f["source_id"] == ref.id and f["category"] in categories
+                       and (not ref.memory_id or ref.memory_id == f["id"])]
+            if len(matches) != 1 or (ref.role == "patient_report" and sources[ref.id]["type"] != "patient"):
+                raise EvidenceError("unsupported_or_ambiguous_memory_evidence")
+            fact = matches[0]
+            if ref.role == "patient_report" and not matches_trigger(plan["trigger_conditions"], fact["source_excerpt"]):
+                raise EvidenceError("report_does_not_support_plan_trigger")
+        elif ref.memory_id:
+            raise EvidenceError("unexpected_memory_reference")
+        evidence.append(citation(context, ref.id, ref.role, fact))
     return plan, evidence
 
 
@@ -73,8 +76,19 @@ def audit(db, pid, tid, state, actor, client_id, payload=None):
     return aid
 
 
+def evidence_current(db, pid, evidence):
+    for ref in evidence:
+        if ref["role"] == "patient_report":
+            if not one(db, """SELECT id FROM memory WHERE profile_id=? AND source_id=? AND status='active'
+                       AND category='symptom' AND (? IS NULL OR id=?)""",
+                       (pid, ref["id"], ref.get("memory_id"), ref.get("memory_id"))):
+                return False
+    return True
+
+
 def task_detail(db, pid, tid):
     task = scoped(db, "tasks", pid, tid)
+    task["evidence_current"] = evidence_current(db, pid, task["evidence"])
     task["actions"] = rows(db, "SELECT * FROM actions WHERE profile_id=? AND task_id=? ORDER BY rowid", (pid, tid))
     return task
 
@@ -85,11 +99,8 @@ def act(db, pid, tid, action, client_id):
         return task
     if task["state"] != "PROPOSED":
         raise HTTPException(409, "This action requires a proposed task")
-    if action == "APPROVED":
-        for ref in task["evidence"]:
-            if ref["role"] == "patient_report" and not one(db, """SELECT id FROM memory WHERE profile_id=? AND
-                    source_id=? AND status='active' AND category='symptom'""", (pid, ref["id"])):
-                raise HTTPException(409, "Patient evidence changed. Review the updated report before approving.")
+    if action == "APPROVED" and not task["evidence_current"]:
+        raise HTTPException(409, "Patient evidence changed. Review the updated report before approving.")
     audit(db, pid, tid, action, "patient", client_id)
     if action == "APPROVED":
         rid = audit(db, pid, tid, "REQUESTED", "simulated scheduling desk", client_id, {"draft": task["draft"]})
@@ -103,6 +114,10 @@ def apply_confirmation(db, source):
     task = one(db, "SELECT * FROM tasks WHERE profile_id=? AND plan_item_id=?", (pid, plan["id"]))
     if plan["resolution_event_id"]:
         raise HTTPException(409, "This plan already has a confirmation")
+    if source["occurred_at"] > now(db):
+        raise HTTPException(422, "Confirmation occurs after the current review clock")
+    if task and source["occurred_at"] < task["updated_at"]:
+        raise HTTPException(422, "Confirmation precedes the simulated request")
     if datetime.fromisoformat(payload["appointment_at"]) < datetime.fromisoformat(source["occurred_at"]):
         raise HTTPException(422, "Appointment precedes confirmation")
     if task or payload.get("task_id"):
