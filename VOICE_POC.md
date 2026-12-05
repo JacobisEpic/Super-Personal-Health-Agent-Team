@@ -105,7 +105,7 @@ STAR's appointment workflow (`app/coordination.py` on the appointments branch) a
 
 ## Verification status
 
-- **Automated:** 51 voice tests plus the existing suite pass offline (`uv run --locked python -m pytest -q -W error`, 118 passed).
+- **Automated:** 52 voice tests plus the existing suite pass offline (`uv run --locked python -m pytest -q -W error`, 119 passed).
 - **Dry run:** verified locally with placeholder configuration; no request sent.
 - **Browser page:** served locally; state, masking and refusal while disabled verified with curl.
 - **Live call: NOT yet verified.** No ElevenLabs credentials were available in the build environment, and no ElevenLabs-initiated outbound conversation has been observed. The response-field handling follows the official API reference, not a captured live response.
