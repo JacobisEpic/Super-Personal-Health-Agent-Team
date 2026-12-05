@@ -65,6 +65,8 @@ def propose(db, pid, run_id, candidate, context):
     if task:
         db.execute("UPDATE tasks SET evidence=?,draft=?,updated_at=? WHERE profile_id=? AND id=?",
                    (encode(evidence), draft, when, pid, task["id"]))
+        # The draft no longer describes the prepared appointment, so the user must choose and review again.
+        db.execute("DELETE FROM requests WHERE profile_id=? AND task_id=? AND status IN ('prepared','stale')", (pid, task["id"]))
         db.execute("""UPDATE insights SET summary=?,uncertainty=?,evidence=?,originating_run_id=?
                       WHERE profile_id=? AND plan_item_id=?""", (summary, uncertainty, encode(evidence), run_id, pid, plan["id"]))
         insight = one(db, "SELECT id FROM insights WHERE profile_id=? AND plan_item_id=?", (pid,plan["id"]))
