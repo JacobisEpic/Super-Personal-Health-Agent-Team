@@ -1,8 +1,8 @@
-"""Launch the pre-reviewed Emily and Grace demo from the integrated checkout.
+"""Launch the pre-reviewed Maya and Grace demo from the integrated checkout.
 
     uv run --env-file /path/to/your/.env python -m scripts.caregiver_demo
 
-Open http://127.0.0.1:18420/?actor=emily&patient=grace.
+Open http://127.0.0.1:18420/?actor=maya&patient=grace.
 """
 import os
 from pathlib import Path

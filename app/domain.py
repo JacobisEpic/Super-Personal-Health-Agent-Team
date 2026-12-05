@@ -36,11 +36,12 @@ class Payload(Model):
 class Event(Model):
     schema_version: Literal[1]
     profile_id: Id
-    source_type: Literal["ehr", "patient", "environment", "mock_provider", "wearable"]
+    source_type: Literal["ehr", "patient", "environment", "mock_provider", "wearable", "care_team"]
     source_name: Annotated[str, Field(min_length=1, max_length=120)]
     external_id: Id
     event_type: Literal["clinical_fact", "clinical_encounter", "care_plan", "environment_observation",
-                        "patient_observation", "provider_confirmation", "memory_correction", "wearable_observation"]
+                        "patient_observation", "provider_confirmation", "memory_correction", "wearable_observation",
+                        "visit_report"]
     occurred_at: AwareDatetime
     payload: Payload
 
@@ -49,7 +50,7 @@ class Event(Model):
         kinds = {"ehr": {"clinical_fact", "clinical_encounter", "care_plan"},
                  "patient": {"patient_observation", "memory_correction"},
                  "environment": {"environment_observation"}, "mock_provider": {"provider_confirmation"},
-                 "wearable": {"wearable_observation"}}
+                 "wearable": {"wearable_observation"}, "care_team": {"visit_report"}}
         if self.event_type not in kinds[self.source_type]:
             raise ValueError("Event type is incompatible with source adapter")
         if bool(self.payload.care_plan_items) != (self.event_type == "care_plan"):

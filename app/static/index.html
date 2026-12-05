@@ -11,7 +11,7 @@
   <script defer src="/static/app.js"></script>
 </head>
 <body>
-  <a class="skip" href="#title">Skip to conversation</a>
+  <a class="skip" href="#title">Skip to content</a>
   <header class="mobile-bar">
     <span class="brand"><span class="mark" aria-hidden="true">✳</span> STAR</span>
     <button id="menu-button" aria-haspopup="dialog">Menu</button>
@@ -22,10 +22,10 @@
       <p class="brand-sub">Personal health companion</p>
     </div>
     <nav aria-label="Main navigation" id="navigation">
-      <button data-view="conversation" aria-current="page">Conversation</button>
+      <button data-view="dashboard" aria-current="page">Dashboard</button>
+      <button data-view="conversation">Health chat</button>
       <button data-view="records">Health records</button>
-      <button data-view="memory">What STAR remembers</button>
-      <button data-view="family">Family &amp; access</button>
+      <button data-view="admin">Admin &amp; sources</button>
     </nav>
     <div class="rail-foot"><button id="presenter-button">Tools</button><span id="actor-caption"></span></div>
   </aside>
@@ -36,20 +36,22 @@
         <span><small id="relationship">Viewing</small><strong id="patient-name">Loading family…</strong></span>
         <span aria-hidden="true" class="chevron">⌄</span>
       </button>
-      <span id="disclosure" role="status" hidden></span>
+      <span class="context-end"><span id="synthetic">Synthetic demo data</span><span id="disclosure" role="status" hidden></span></span>
     </header>
     <div id="scroll" tabindex="-1">
       <div class="page">
-        <h1 id="title" tabindex="-1">Your conversation</h1>
-        <section id="conversation" aria-label="Conversation">
+        <h1 id="title" tabindex="-1">Dashboard</h1>
+        <section id="conversation" aria-label="Conversation" hidden>
+          <div id="known"></div>
           <div id="thread"></div>
         </section>
-        <section id="secondary" hidden></section>
+        <section id="secondary"></section>
       </div>
     </div>
     <div class="dock">
       <div id="notice" role="status"></div>
-      <form id="chat-form">
+      <div id="starters" aria-label="Suggested questions"></div>
+      <form id="chat-form" hidden>
         <label for="message" class="sr-only" id="composer-label">Message STAR</label>
         <textarea id="message" rows="1" maxlength="4000" placeholder="Message STAR…" disabled></textarea>
         <button id="send" class="send" aria-label="Send message" disabled><span aria-hidden="true">↑</span></button>

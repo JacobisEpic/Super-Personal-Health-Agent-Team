@@ -43,7 +43,7 @@ def main():
                             + (f" ({model.last_error})" if model.last_error else "")))
 
     with TemporaryDirectory() as tmp, TestClient(create_app(Path(tmp) / "smoke.db", model, demo=True)) as c:
-        sarah, emily = {"X-Acting-User": "sarah"}, {"X-Acting-User": "emily"}
+        sarah, maya = {"X-Acting-User": "sarah"}, {"X-Acting-User": "maya"}
         base = "/v1/profiles/sarah"
 
         def chat(text, cid, headers=sarah, pid="sarah"):
@@ -84,7 +84,7 @@ def main():
             return r["reply"][:80]
 
         def isolation():
-            assert c.get("/v1/profiles/sarah/tasks", headers=emily).status_code == 403
+            assert c.get("/v1/profiles/sarah/tasks", headers=maya).status_code == 403
             mixed = [sorted(h) for s in model.sent
                      if len(h := {m["household_id"] for m in MEMBERS.values() if m["display_name"] in s}) > 1]
             assert not mixed, f"a model request mixed households: {mixed}"

@@ -1,0 +1,7 @@
+facility_id,fhir_organization_id,name,facility_type,type_description,associated_person_ids
+facility-001,org-oakwood-family-practice,Oakwood Family Practice,primary_care,Primary care practice,person-001;person-002
+facility-002,org-riverside-general-hospital,Riverside General Hospital,hospital_urgent_care,Hospital with emergency and urgent care,person-002;person-003
+facility-003,org-heart-vascular-center,Heart & Vascular Center,cardiology,Cardiology specialty practice,person-002
+facility-004,org-willow-pediatrics,Willow Pediatrics,pediatrics,Pediatric practice,person-003
+facility-005,org-massac-nursing-home,Massac Nursing Home,nursing_home,Nursing home,person-002
+facility-006,org-salterra-at-dunedin,Salterra at Dunedin,care_facility,Care facility (facility type not specified in source requirements),person-002

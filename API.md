@@ -142,15 +142,15 @@ confirming need `act` (403 "not authorized to act"). `GET /v1/household` returns
 
 | Acting user | Grace (care recipient) | Leo (child) | Ruth |
 |---|---|---|---|
-| Emily Sebasten (account owner) | view, act | view, act | none |
+| Maya Sebastien (account owner) | view, act | view, act | none |
 | Sarah Morgan | none | none | view only |
-| Leo Sebasten | none | self only | none |
+| Leo Sebastien | none | self only | none |
 
 **Upstream sync.** `POST /v1/demo/sync` pulls due records from the synthetic upstream feed through the same idempotent
 ingestion the worker runs on every tick, then reviews affected profiles. The current scenario's feed is empty, so it
 returns `created: []`.
 
-**Caregiver history.** A demo reset replays Emily's earlier conversations about Grace (`hist_g_01` to `hist_g_08`) as
+**Caregiver history.** A demo reset replays Maya's earlier conversations about Grace (`hist_g_01` to `hist_g_08`) as
 sources, message pairs and memories. Event ingestion rejects source names starting with "Caregiver conversation" (422):
 only chat writes them. A caregiver observation can support a follow-up only when the clinician's plan names that change.
 

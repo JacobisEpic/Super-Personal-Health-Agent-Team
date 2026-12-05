@@ -43,7 +43,7 @@ def test_permission_matrix_is_explicit():
     allowed = {(a, p) for a in access.MEMBERS for p in access.MEMBERS if access.relationship(a, p)}
     assert allowed == {("sarah", "sarah"), ("daniel", "daniel"), ("emma", "emma"), ("ruth", "ruth"),
                        ("sarah", "emma"), ("daniel", "emma"), ("sarah", "ruth"),
-                       ("emily", "emily"), ("grace", "grace"), ("leo", "leo"), ("emily", "grace"), ("emily", "leo")}
+                       ("maya", "maya"), ("grace", "grace"), ("leo", "leo"), ("maya", "grace"), ("maya", "leo")}
     acting = {(a, p) for a in access.MEMBERS for p in access.MEMBERS if "act" in access.permissions(a, p)}
     assert allowed - acting == {("sarah", "ruth")}
 
@@ -180,3 +180,18 @@ def test_clock_advance_reports_only_accessible_profiles(c):
     result = c.post("/v1/demo/advance", headers=as_user("emma"), json={}).json()
     assert [r["profile_id"] for r in result["runs"]] == ["emma"] and not result["injected_event_ids"]
     assert c.get("/v1/profiles/sarah/tasks", headers=as_user("sarah")).json()
+
+
+def test_combined_signal_alert_records_and_admin_respect_access(c):
+    alert = c.get("/v1/profiles/grace/signals", headers=as_user("maya")).json()
+    assert len(alert) == 1 and "Clinical evaluation is recommended." in alert[0]["summary"]
+    assert [s["role"] for s in alert[0]["signals"]] == ["morning_caregiver", "evening_caregiver", "wearable", "records"]
+    assert alert[0]["signals"][2]["rise"] >= 10 and "diagnose" in alert[0]["framing"]
+    for path in ("signals", "records"):
+        assert c.get(f"/v1/profiles/grace/{path}", headers=as_user("leo")).status_code == 403
+    records = c.get("/v1/profiles/grace/records", headers=as_user("maya")).json()
+    doc = records["documents"][0]["id"]
+    assert c.get(f"/v1/profiles/grace/records/{doc}", headers=as_user("maya")).json()["text"]
+    assert c.get(f"/v1/profiles/maya/records/{doc}", headers=as_user("maya")).status_code == 404
+    leo = c.get("/v1/household/admin", headers=as_user("leo")).json()
+    assert all("Grace" not in g["subject"] for g in leo["grants"]) and not leo["monitoring"]

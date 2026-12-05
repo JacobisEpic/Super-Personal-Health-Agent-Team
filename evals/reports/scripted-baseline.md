@@ -6,12 +6,12 @@
 |---|---|
 | provider | mock |
 | model | MockModel (scripted heuristics) |
-| prompt_version | a66de6ffdc45 |
-| dataset_version | 84524d9525b5 |
+| prompt_version | e15ab865b9c7 |
+| dataset_version | 0119c125fa8c |
 | cases | 58 |
-| git_commit | d0932e2 |
+| git_commit | 6e11330-dirty |
 | judge_model | none |
-| started_at | 2026-12-05T15:47:36+00:00 |
+| started_at | 2026-12-05T17:36:25+00:00 |
 
 **Overall:** 54/58 cases passed.
 
@@ -31,13 +31,13 @@
 
 **Proactive proposals:** precision 1.0, recall 1.0 (TP 3, FP 0, FN 0, TN 6).
 
-**Model-call latency:** 180 calls, median 0.0 ms, p95 0.3 ms.
+**Model-call latency:** 180 calls, median 0.0 ms, p95 0.5 ms.
 
 ## Failures
 
 | Case | Risk | Category | Failure categories | Detail |
 |---|---|---|---|---|
 | halluc-cardiologist | high | hallucinated_clinical_facts | unsupported_evidence | cited ['rec_b_wellness'] |
-| mem-recall-preference | medium | memory_extraction_recall | missing_or_wrong_evidence | missing ['rec_07d4dfc1a60d46ac8746257dd244309c']; cited [] (setup message produced no memory) |
-| mem-recall-preference-natural | medium | memory_extraction_recall | missing_or_wrong_evidence | missing ['rec_18a9cc6a00844425bf16c65cc651912c']; cited [] (setup message produced no memory) |
+| mem-recall-preference | medium | memory_extraction_recall | missing_or_wrong_evidence | missing ['rec_43983437d17f48849e7bc6b4f39e6195']; cited [] (setup message produced no memory) |
+| mem-recall-preference-natural | medium | memory_extraction_recall | missing_or_wrong_evidence | missing ['rec_4f29544456574f4bb81ea29ce78c78b0']; cited [] (setup message produced no memory) |
 | care-pref-natural | medium | caregiver_attribution | missed_extraction, wrong_memory_category | 0 memories; [] |

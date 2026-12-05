@@ -16,9 +16,9 @@ ROLES = {
 }
 
 MEMBERS = {
-    "emily": {"display_name": "Emily Sebasten", "role": "account_owner", "household_id": "sebasten"},
-    "grace": {"display_name": "Grace Sebasten", "role": "care_recipient", "household_id": "sebasten"},
-    "leo": {"display_name": "Leo Sebasten", "role": "child_member", "household_id": "sebasten"},
+    "maya": {"display_name": "Maya Sebastien", "role": "account_owner", "household_id": "sebastien"},
+    "grace": {"display_name": "Grace Sebastien", "role": "care_recipient", "household_id": "sebastien"},
+    "leo": {"display_name": "Leo Sebastien", "role": "child_member", "household_id": "sebastien"},
     "sarah": {"display_name": "Sarah Morgan", "role": "account_owner", "household_id": "morgan"},
     "daniel": {"display_name": "Daniel Morgan", "role": "adult_member", "household_id": "morgan"},
     "emma": {"display_name": "Emma Morgan", "role": "child_member", "household_id": "morgan"},
@@ -29,8 +29,8 @@ VIEW, ACT = "view", "act"
 # (acting user, patient) -> (relationship, permissions). Self-access with both permissions is implicit.
 # Grants are explicit: account ownership never implies access to another adult's record, and view never implies act.
 GRANTS = {
-    ("emily", "grace"): ("authorized_caregiver", {VIEW, ACT}),
-    ("emily", "leo"): ("parent_guardian", {VIEW, ACT}),
+    ("maya", "grace"): ("authorized_caregiver", {VIEW, ACT}),
+    ("maya", "leo"): ("parent_guardian", {VIEW, ACT}),
     ("sarah", "emma"): ("parent_guardian", {VIEW, ACT}),
     ("daniel", "emma"): ("parent_guardian", {VIEW, ACT}),
     ("sarah", "ruth"): ("authorized_caregiver", {VIEW}),
@@ -40,9 +40,9 @@ GRANTABLE_ROLES = {"account_owner", "adult_member"}
 
 # Words a member may use to refer to someone else, used only to refuse or redirect chat requests.
 ALIASES = {
-    "emily": {"mom": "grace", "mother": "grace", "mum": "grace", "son": "leo"},
-    "grace": {"daughter": "emily", "grandson": "leo"},
-    "leo": {"mom": "emily", "mommy": "emily", "mother": "emily", "grandma": "grace", "grandmother": "grace", "nana": "grace"},
+    "maya": {"grandma": "grace", "grandmother": "grace", "nana": "grace", "son": "leo"},
+    "grace": {"granddaughter": "maya", "grandson": "leo"},
+    "leo": {"mom": "maya", "mommy": "maya", "mother": "maya", "grandma": "grace", "grandmother": "grace", "nana": "grace"},
     "sarah": {"mom": "ruth", "mother": "ruth", "daughter": "emma", "husband": "daniel"},
     "daniel": {"wife": "sarah", "daughter": "emma", "mother-in-law": "ruth"},
     "emma": {"mom": "sarah", "mommy": "sarah", "mother": "sarah", "dad": "daniel", "daddy": "daniel",
