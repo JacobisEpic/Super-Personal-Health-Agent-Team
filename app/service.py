@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from .access import MEMBERS, mentioned_members, relationship
+from .access import MEMBERS, mentioned_members, relationship, sensitive_mentions
 from .context import is_negated, retrieve
 from .domain import ChatOutput, ReviewOutput
 from .coordination import coordinate, label, seed_directory
@@ -96,7 +96,7 @@ class Service:
                         return msg["result"]
                     source = scoped(db, "sources", pid, msg["source_id"])
                 else:
-                    others = sorted(mentioned_members(actor, body.message) - {pid})
+                    others = sorted(sensitive_mentions(actor, body.message) - {pid})
                     if others and not URGENT.search(body.message):
                         return self.decline(db, pid, actor, body, others)
                     name = "Patient conversation" if actor == pid else f"Caregiver conversation ({MEMBERS[actor]['display_name']})"
@@ -126,7 +126,9 @@ class Service:
                         seen = set()
                         # A caregiver's first-person words never become the patient's symptoms; their preferences
                         # and observations about the patient are kept, attributed by the caregiver conversation source.
-                        for fact in (f for f in output.facts if actor == pid or f.category in {"preference", "observation"}):
+                        # A message naming another household member may describe that person, so nothing is extracted.
+                        named = mentioned_members(actor, body.message) - {pid}
+                        for fact in (f for f in output.facts if not named and (actor == pid or f.category in {"preference", "observation"})):
                             if fact.source_excerpt not in body.message or any(
                                 part and part.lower() not in fact.source_excerpt.lower()
                                 for part in (fact.frequency, fact.time_window)
@@ -145,9 +147,15 @@ class Service:
                             mids.append(add_memory(db, pid, source, fact.kind, fact.category, fact.canonical_key,
                                         fact.source_excerpt, {"frequency": fact.frequency,"time_window": fact.time_window}, fact.correction_of))
                         reply = self.render_reply(output, context, mids)
+                        if named and output.facts:
+                            reply = ("I did not update memory because this mentions another household member. "
+                                     "If it is only about this profile, restate it without the other name; "
+                                     "anything about them belongs in their own profile.")
                         status = "processed"
                         task = next((t for t in context["tasks"] if t["state"] == "PROPOSED"), None)
-                        if output.reply == "coordinate" and output.tools and task:
+                        if output.reply == "coordinate" and named:
+                            reply = "That request names another household member. Open their profile to arrange it."
+                        elif output.reply == "coordinate" and output.tools and task:
                             found = coordinate(db, pid, task["id"], actor)
                             reply, status = self.render_options(found), "coordinated"
                     if mids:

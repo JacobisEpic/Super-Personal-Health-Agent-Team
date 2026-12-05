@@ -12,7 +12,7 @@ Use the patient selector to view **Raj Patel**.
 | 0:25-0:45 | Send "Dad prefers morning appointments." It is saved as a preference memory from Maya's caregiver conversation. |
 | 0:45-1:15 | **Advance to next morning**. The worker pulls two upstream cardiology records (sync), reviews Raj and posts a proactive message: a PCP blood pressure follow-up is due by April 28 and unconfirmed. |
 | 1:15-1:45 | Send "Can you help me book his follow-up appointment?" The reply lists the PCP, the insurance card (masked), simulated eligibility, simulated network status, and options with morning times first. |
-| 1:45-2:15 | In the conversation open **See appointment times**, inspect **Insurance checks**, and choose **Friday, April 17 at 9:00 AM** to see the exact draft. Choose **Approve simulated request**. Status is "Request sent" until confirmation. |
+| 1:45-2:15 | In the conversation open **See appointment times**, inspect **Insurance checks**, and choose **Friday, April 17 at 9:00 AM** to see the exact draft. Choose **Approve simulated request**. Status reads "Waiting for confirmation" until the simulated provider confirms. |
 | 2:15-2:40 | In **Presenter tools**, select **Simulate provider confirmation**. Chat shows the confirmation and the appointment is remembered. Open **Visit summary** to see source-backed items. |
 | 2:40-3:00 | Switch **Demo identity** to Leo: Raj is restricted, and "What medicine does Grandpa take?" is refused. Optional: Sarah can view Ruth but not approve for her. |
 

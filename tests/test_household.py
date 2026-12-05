@@ -180,3 +180,22 @@ def test_clock_advance_reports_only_accessible_profiles(c):
     result = c.post("/v1/demo/advance", headers=as_user("emma"), json={}).json()
     assert [r["profile_id"] for r in result["runs"]] == ["emma"] and not result["injected_event_ids"]
     assert c.get("/v1/profiles/sarah/tasks", headers=as_user("sarah")).json()
+
+
+@pytest.mark.parametrize("text", ["I went running with Daniel this morning.", "I read a book with Daniel last night.", "I read a book in the park with Daniel.", "Emma and I baked bread on Sunday."])
+def test_passing_mentions_are_not_refused(c, text):
+    reply = say(c, "sarah", "sarah", text, "mention-" + str(len(text)))
+    assert reply.json()["extraction_status"] != "access_refused"
+
+
+@pytest.mark.parametrize("text", ["How is Daniel sleeping?", "Daniel has a bad cough.", "Show me Daniel's records",
+                                  "Please arrange a follow-up for Daniel", "Book Daniel a visit", "I need to book it for Daniel"])
+def test_health_or_request_mentions_are_refused(c, text):
+    assert say(c, "sarah", "sarah", text, "ask-" + str(len(text))).json()["extraction_status"] == "access_refused"
+
+
+def test_passing_mention_does_not_change_patient_memory(c):
+    before = c.get("/v1/profiles/sarah/memory", headers=as_user("sarah")).json()
+    reply = say(c, "sarah", "sarah", "Actually, Daniel runs outside in the mornings, not me.", "daniel-runs").json()
+    assert "did not update memory" in reply["reply"]
+    assert c.get("/v1/profiles/sarah/memory", headers=as_user("sarah")).json() == before

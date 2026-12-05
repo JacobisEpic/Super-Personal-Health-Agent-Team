@@ -104,6 +104,23 @@ def household_view(actor):
     }
 
 
+HEALTH_OR_REQUEST = re.compile(
+    r"\?|^\s*(what|how|when|which|who|did|does|do|is|are|was|has|have|can|could|tell|show|give|remind|check|book|schedule|print|list|share|send|read)\b|"
+    r"\b(sick|ill|cough\w*|fever|pain\w*|hurt\w*|ache\w*|nause\w*|rash|asthma|medic\w*|pills?|dose\w*|prescri\w*|"
+    r"diagnos\w*|symptom\w*|sleep\w*|slept|blood|pressure|heart|doctor|appointments?|records?|labs?|tests?|allerg\w*|"
+    r"breath\w*|tired|fatigue\w*|hospital\w*|insurance|health|condition\w*|weight|steps|discharge|summary|history|results?|please|arrang\w*|schedul\w*|follow-?ups?|visits?)\b|\bbook(s|ed|ing)?\s+(it|an?|him|her|them|for|me|us)\b", re.I)
+
+
+def sensitive_mentions(actor, message):
+    """Named household members, but only when the message asks about them or mentions health information.
+    A passing mention such as "I went running with Daniel" is not a request for that person's data."""
+    named = mentioned_members(actor, message)
+    possessive = any(re.search(rf"\b{re.escape(w)}(\s+\w+)?['’]s\b", message.lower()) for w in
+                     [MEMBERS[p]["display_name"].split()[0].lower() for p in named] +
+                     [w for w, p in ALIASES.get(actor, {}).items() if p in named])
+    return named if named and (possessive or HEALTH_OR_REQUEST.search(message)) else set()
+
+
 def mentioned_members(actor, message):
     """Household members other than the acting user named in a message, by first name or relationship word."""
     text = message.lower()
