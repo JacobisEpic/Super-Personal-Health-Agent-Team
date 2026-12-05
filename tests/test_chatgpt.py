@@ -76,7 +76,7 @@ class Http:
         raise AssertionError(url)
 
 
-def run_login(tmp_path, callback, tokens, existing=None):
+def run_login(tmp_path, callback, tokens, existing=None, timeout=5):
     store = auth.CredentialStore(tmp_path / "cfg", http=None)
     if existing:
         store.save(existing)
@@ -88,7 +88,7 @@ def run_login(tmp_path, callback, tokens, existing=None):
         auth.NONCE_FOR_TEST = params["nonce"]
         query = callback(params)
         threading.Thread(target=lambda: urlopen(params["redirect_uri"] + "?" + query, timeout=5).read(), daemon=True).start()
-    return store, http, seen, (lambda: auth.login(store, browser, port=0, timeout=5, http=http))
+    return store, http, seen, (lambda: auth.login(store, browser, port=0, timeout=timeout, http=http))
 
 
 def good_tokens(scope=auth.SCOPES):
@@ -119,11 +119,11 @@ def test_first_login_registers_client_and_stores_protected_credentials(tmp_path)
 
 @pytest.mark.parametrize("callback,code", [
     (lambda p: f"error=access_denied&state={p['state']}", "consent_declined"),
-    (lambda p: "code=c1&state=forged&client_id=oaiapp_1", "state_mismatch"),
+    (lambda p: "code=c1&state=forged&client_id=oaiapp_1", "login_timeout"),
     (lambda p: f"code=c1&state={p['state']}", "registration_incomplete"),
 ])
 def test_login_rejects_declined_forged_or_incomplete_callbacks(tmp_path, callback, code):
-    store, http, _, go = run_login(tmp_path, callback, None)
+    store, http, _, go = run_login(tmp_path, callback, None, timeout=1.5)
     with pytest.raises(auth.ChatGPTAuthError) as exc:
         go()
     assert exc.value.code == code and store.load() is None

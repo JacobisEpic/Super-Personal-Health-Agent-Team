@@ -258,16 +258,18 @@ def authorize_url(*, client_id, host_id, redirect_uri, state, nonce, challenge, 
     return AUTHORIZE_URL + "?" + urlencode(params)
 
 
-def wait_for_callback(server, timeout):
+def wait_for_callback(server, timeout, state):
     result = {}
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             parsed = urlparse(self.path)
-            if parsed.path != CALLBACK_PATH:
-                self.send_error(404)
+            params = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+            # Callbacks without this attempt's state are ignored so they cannot end the sign-in.
+            if parsed.path != CALLBACK_PATH or not secrets.compare_digest(params.get("state", ""), state):
+                self.send_error(400)
                 return
-            result.update({k: v[0] for k, v in parse_qs(parsed.query).items()})
+            result.update(params)
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.end_headers()
@@ -303,7 +305,7 @@ def login(store, open_browser, port=DEFAULT_PORT, timeout=300, http=http_json):
     verifier, challenge = pkce_pair()
     open_browser(authorize_url(client_id=client_id, host_id=host_id, redirect_uri=redirect_uri, state=state,
                                nonce=nonce, challenge=challenge, login_hint=existing.get("email")))
-    callback = wait_for_callback(server, timeout)
+    callback = wait_for_callback(server, timeout, state)
     if not secrets.compare_digest(callback.get("state", ""), state):
         raise ChatGPTAuthError("state_mismatch", "Sign-in callback state did not match; nothing was saved")
     if callback.get("error"):
