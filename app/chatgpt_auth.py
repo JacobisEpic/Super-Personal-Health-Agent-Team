@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import secrets
+import tempfile
 import time
 import uuid
 from contextlib import contextmanager
@@ -136,11 +137,14 @@ class CredentialStore:
 
     def _write(self, path, data):
         self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
-        tmp = path.with_suffix(".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as handle:
-            json.dump(data, handle, indent=2)
-        os.replace(tmp, path)
+        fd, tmp = tempfile.mkstemp(dir=self.home, prefix=".credentials-")  # fresh 0600 file, never reused
+        try:
+            with os.fdopen(fd, "w") as handle:
+                json.dump(data, handle, indent=2)
+            os.replace(tmp, path)
+        except BaseException:
+            os.unlink(tmp)
+            raise
 
     @contextmanager
     def locked(self):
