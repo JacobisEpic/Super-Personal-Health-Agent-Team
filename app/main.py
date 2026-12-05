@@ -265,8 +265,10 @@ def create_app(path=None, provider=None, demo=None, interval=None, auth=None):
             return {**one(db, "SELECT clock, variant,mode FROM settings"), **health()}
 
     @app.post("/v1/demo/reset")
-    def reset(body: Reset = Reset()):
+    def reset(actor: Actor, body: Reset = Reset()):
         require_demo()
+        if auth == "required":
+            who(actor)
         return app.state.service.reset(body.variant)
 
     @app.post("/v1/demo/advance")

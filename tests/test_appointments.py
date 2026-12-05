@@ -168,4 +168,5 @@ def test_missing_identity_fails_closed_everywhere(c):
         assert c.get(path).status_code == 401
     assert c.post("/v1/demo/advance", json={}).status_code == 401
     assert c.post("/v1/demo/slots/slot_rv_1/unavailable").status_code == 401
+    assert c.post("/v1/demo/reset", json={}).status_code == 401
     assert c.post("/v1/demo/providers/prov_rivera/status", json={"status": "offline"}).status_code == 401
