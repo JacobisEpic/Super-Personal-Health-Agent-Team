@@ -5,7 +5,8 @@ from hashlib import sha256
 from fastapi import HTTPException
 
 from .context import citation, matches_trigger
-from .store import encode, now, one, rows, scoped, uid
+from .coordination import PCP, submit_request
+from .store import add_memory, encode, now, one, rows, scoped, uid
 
 
 class EvidenceError(ValueError):
@@ -21,7 +22,8 @@ def validate_candidate(candidate, context):
     if len(set(source_ids)) != len(source_ids) or any(sid not in sources for sid in source_ids):
         raise EvidenceError("evidence_outside_retrieval_or_repeated")
     instructions = [r.id for r in candidate.evidence if r.role == "clinician_instruction"]
-    if instructions != [plan["source_id"]] or not any(r.role == "patient_report" for r in candidate.evidence):
+    needs_report = bool(plan["trigger_conditions"])
+    if instructions != [plan["source_id"]] or needs_report != any(r.role == "patient_report" for r in candidate.evidence):
         raise EvidenceError("missing_instruction_or_patient_report")
     evidence = []
     for ref in candidate.evidence:
@@ -47,16 +49,24 @@ def propose(db, pid, run_id, candidate, context):
     if task and (task["state"] != "PROPOSED" or task["evidence"] == evidence):
         return None
     when = now(db)
-    report = next(e["excerpt"] for e in evidence if e["role"] == "patient_report")
-    summary = f'You reported “{report}” Your care plan says “{plan["instruction"]}” Follow-up is unconfirmed in the available records.'
+    report = next((e["excerpt"] for e in evidence if e["role"] == "patient_report"), None)
+    instruction = next(e for e in evidence if e["role"] == "clinician_instruction")
+    if report:
+        summary = f'You reported “{report}” Your care plan says “{plan["instruction"]}” Follow-up is unconfirmed in the available records.'
+        draft = f'My care plan asks me to arrange follow-up by {plan["due_date"]}. I reported “{report}” Could you help schedule the visit?'
+    else:
+        summary = (f'{instruction["source_name"]} documented “{plan["instruction"]}” It is due by {plan["due_date"]}, '
+                   'and no appointment is confirmed in the available records.')
+        draft = f'Please schedule a follow-up visit by {plan["due_date"]}. Reason: {plan["instruction"]}'
     uncertainty = "An appointment may have been arranged elsewhere."
     if any(e["role"] == "possible_context" for e in evidence):
         uncertainty += " The additional records provide context. They do not establish what caused the reported symptoms."
-    draft = f'My care plan asks me to arrange follow-up by {plan["due_date"]}. I reported “{report}” Could you help schedule the visit?'
     title = "Arrange follow-up"
     if task:
         db.execute("UPDATE tasks SET evidence=?,draft=?,updated_at=? WHERE profile_id=? AND id=?",
                    (encode(evidence), draft, when, pid, task["id"]))
+        # The draft no longer describes the prepared appointment, so the user must choose and review again.
+        db.execute("DELETE FROM requests WHERE profile_id=? AND task_id=? AND status IN ('prepared','stale')", (pid, task["id"]))
         db.execute("""UPDATE insights SET summary=?,uncertainty=?,evidence=?,originating_run_id=?
                       WHERE profile_id=? AND plan_item_id=?""", (summary, uncertainty, encode(evidence), run_id, pid, plan["id"]))
         insight = one(db, "SELECT id FROM insights WHERE profile_id=? AND plan_item_id=?", (pid,plan["id"]))
@@ -66,6 +76,10 @@ def propose(db, pid, run_id, candidate, context):
                summary, uncertainty, title, encode(evidence), when, run_id))
     db.execute("INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL)", (tid, pid, plan["id"], candidate.action_type,
                title, plan["due_date"], "PROPOSED", encode(evidence), draft, run_id, when, when))
+    # The same insight and task power this proactive conversation message; its client_id makes it unique.
+    db.execute("INSERT OR IGNORE INTO messages VALUES (?,?,?,?,?,?,?,?,?)", (uid("proactive"), pid, "assistant",
+               f"{summary} Would you like me to help arrange it?", when, plan["source_id"], f"proactive-{iid}", "proactive",
+               encode({"kind": "proactive", "insight_id": iid, "task_id": tid, "evidence_ids": [e["id"] for e in evidence]})))
     return iid, tid
 
 
@@ -92,10 +106,19 @@ def task_detail(db, pid, tid):
     task["revision"] = sha256(encode([task["draft"], task["evidence"]]).encode()).hexdigest()
     task["evidence_current"] = evidence_current(db, pid, task["evidence"])
     task["actions"] = rows(db, "SELECT * FROM actions WHERE profile_id=? AND task_id=? ORDER BY rowid", (pid, tid))
+    request = one(db, "SELECT status FROM requests WHERE profile_id=? AND task_id=?", (pid, tid))
+    task["request_status"] = request["status"] if request else None
+    task["coordinated"] = bool(one(db, "SELECT id FROM tool_calls WHERE profile_id=? AND task_id=? LIMIT 1", (pid, tid)))
+    task["requires_slot"] = task["action_type"] == "arrange_followup" and pid in PCP
     return task
 
 
-def act(db, pid, tid, action, client_id, expected_revision=None):
+def status_message(db, pid, tid, state, text, source_id=None):
+    db.execute("INSERT OR IGNORE INTO messages VALUES (?,?,?,?,?,?,?,?,?)", (uid("status"), pid, "assistant", text, now(db),
+               source_id, f"status-{tid}-{state}", "status", encode({"kind": "status", "task_id": tid, "state": state})))
+
+
+def act(db, pid, tid, action, client_id, expected_revision=None, actor="patient"):
     task = task_detail(db, pid, tid)
     if any(a["event_type"] == action and a["client_action_id"] == client_id for a in task["actions"]):
         return task
@@ -105,10 +128,18 @@ def act(db, pid, tid, action, client_id, expected_revision=None):
         raise HTTPException(409, "The proposed request changed. Inspect the updated draft before approving.")
     if action == "APPROVED" and not task["evidence_current"]:
         raise HTTPException(409, "Patient evidence changed. Review the updated report before approving.")
-    audit(db, pid, tid, action, "patient", client_id)
+    # Where a simulated scheduling directory covers the patient, consent is given for a specific chosen appointment.
+    if action == "APPROVED" and task["action_type"] == "arrange_followup" and PCP.get(pid) and \
+            not one(db, "SELECT task_id FROM requests WHERE task_id=?", (tid,)):
+        raise HTTPException(409, "Choose an appointment option to prepare the request before approval.")
+    request = submit_request(db, pid, tid, actor) if action == "APPROVED" else None
+    audit(db, pid, tid, action, actor, client_id)
     if action == "APPROVED":
-        rid = audit(db, pid, tid, "REQUESTED", "simulated scheduling desk", client_id, {"draft": task["draft"]})
+        rid = audit(db, pid, tid, "REQUESTED", "simulated scheduling desk", client_id,
+                    {"draft": task["draft"], **({"shared": request["shared"]} if request else {})})
         db.execute("UPDATE tasks SET request_id=? WHERE profile_id=? AND id=?", (rid, pid, tid))
+        status_message(db, pid, tid, "REQUESTED", "I sent the approved request to the simulated scheduling desk. "
+                       "It stays pending until the office confirms.")
     return task_detail(db, pid, tid)
 
 
@@ -130,4 +161,11 @@ def apply_confirmation(db, source):
         audit(db, pid, task["id"], "CONFIRMED", "simulated scheduling desk", source["external_id"], payload)
         audit(db, pid, task["id"], "RESOLVED", "agent", source["external_id"], {"scope": "appointment arrangement only"})
         db.execute("UPDATE tasks SET resolution_event_id=? WHERE profile_id=? AND id=?", (source["id"], pid, task["id"]))
+        status_message(db, pid, task["id"], "CONFIRMED", payload["text"] + " I saved this appointment.", source["id"])
+        request = one(db, "SELECT slot_id FROM requests WHERE profile_id=? AND task_id=? AND status='submitted'", (pid, task["id"]))
+        if request:
+            db.execute("UPDATE requests SET status='confirmed',updated_at=? WHERE task_id=?", (now(db), task["id"]))
+            db.execute("UPDATE slots SET status='booked' WHERE id=?", (request["slot_id"],))
+    add_memory(db, pid, source, "semantic", "appointment", f'appointment_{plan["id"]}', payload["text"],
+               {"appointment_at": payload["appointment_at"]})
     db.execute("UPDATE plans SET resolution_event_id=? WHERE profile_id=? AND id=?", (source["id"], pid, plan["id"]))

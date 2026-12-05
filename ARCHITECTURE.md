@@ -78,3 +78,18 @@ The urgent route directs someone reporting severe breathing difficulty toward im
 This local system trusts its synthetic ingestion adapters. The acting user is a simulated `X-Acting-User` header checked against a fixed synthetic permission matrix in `app/access.py`; it is not authentication.
 Unauthorized requests fail before retrieval, so restricted records never enter model context. Chat requests that name another household member are refused or redirected without a model call; this name and relationship-word matching is deliberately simple and can over-refuse.
 A real deployment would require identity, consent and revocation, least-privilege access, protected transport and storage, retention and deletion policies, restricted audit access, model data agreements, clinical oversight and legal review.
+
+## STAR release components
+
+- `app/access.py`: one policy table of `(relationship, {view, act})` grants. Routes resolve the acting user before any
+  retrieval; missing or unknown identity fails closed. Chat refuses unauthorized named people before the model runs.
+- `app/fixtures.py` `UPSTREAM` + `Service.sync`: a synthetic upstream clinical feed pulled on every worker tick and by the
+  presenter control through the same `ingest` path. Stable external IDs make replays no-ops.
+- Care responsibilities without symptom triggers (for example "arrange a PCP follow-up within 14 days") are proposed from
+  the clinician instruction alone; symptom-triggered plans still need a matching patient report.
+- `app/coordination.py`: deterministic, validated tools over SQLite tables `providers`, `slots`, `requests`, `tool_calls`.
+  Eligibility and network status are separate simulated results. The model can ask only for read-only tools; preparing,
+  approving and confirming reuse the existing revision-aware care-task state machine (`PROPOSED → REQUESTED → CONFIRMED →
+  RESOLVED`). Arranging an appointment is not treatment.
+- Proactive and status messages are rows in `messages`, keyed to the same insight and task IDs, so the inbox, task list and
+  conversation share one source of truth.

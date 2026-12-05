@@ -1,6 +1,25 @@
 # Three-minute demonstration
 
-Start the service using the [README](README.md), open the care workspace and select Sarah.
+## Primary story: Maya coordinates care for her father Raj
+
+Reset with **Main dataset**. Acting as **Maya Patel**, select **Raj Patel**.
+
+| Time | Action and expected result |
+|---|---|
+| 0:00-0:25 | Show Raj's records: PCP Dr. Elena Rivera, the March cardiology visit and Apple Watch steps. Show Maya can view Raj and Leo but not the Morgans. |
+| 0:25-0:45 | Send "Dad prefers morning appointments." It is saved as a preference memory from Maya's caregiver conversation. |
+| 0:45-1:15 | **Advance to next morning**. The worker pulls two upstream cardiology records (sync), reviews Raj and posts a proactive message: a PCP blood pressure follow-up is due by April 28 and unconfirmed. |
+| 1:15-1:45 | Send "Can you help me book his follow-up appointment?" The reply lists the PCP, the insurance card (masked), simulated eligibility, simulated network status, and options with morning times first. |
+| 1:45-2:15 | Under **Care actions** choose **Find appointment options**, pick **★ Friday, April 17 at 9:00 AM** and open the draft: it shows exactly what will be shared. Choose **Approve simulated request**. Status is "Request sent" until confirmation. |
+| 2:15-2:40 | **Simulate provider confirmation**. Chat shows the confirmation; the appointment is remembered. Open **Visit summary** to see source-backed items. |
+| 2:40-3:00 | Switch **Acting as** to Leo: Raj is restricted, and "What medicine does Grandpa take?" is refused. Optional: Sarah can view Ruth but not approve for her. |
+
+Failure controls (API): `POST /v1/demo/slots/slot_rv_2/unavailable` before approval gives a 409 and requires a new choice;
+`POST /v1/demo/providers/prov_rivera/status {"status":"offline"}` gives a 503 with nothing submitted.
+
+## Fallback story: Sarah's asthma follow-up
+
+Start the service using the [README](README.md), act as Sarah and select Sarah.
 Check the displayed model mode and worker status.
 Use **Demo controls** to select **Main dataset** and **Reset dataset**.
 The clock should read April 13 at 5 p.m. Eastern, with three clinical records and no insights or tasks.

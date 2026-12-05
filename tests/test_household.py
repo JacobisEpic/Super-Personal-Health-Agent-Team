@@ -42,7 +42,10 @@ def say(c, pid, actor, text, key):
 def test_permission_matrix_is_explicit():
     allowed = {(a, p) for a in access.MEMBERS for p in access.MEMBERS if access.relationship(a, p)}
     assert allowed == {("sarah", "sarah"), ("daniel", "daniel"), ("emma", "emma"), ("ruth", "ruth"),
-                       ("sarah", "emma"), ("daniel", "emma"), ("sarah", "ruth")}
+                       ("sarah", "emma"), ("daniel", "emma"), ("sarah", "ruth"),
+                       ("maya", "maya"), ("raj", "raj"), ("leo", "leo"), ("maya", "raj"), ("maya", "leo")}
+    acting = {(a, p) for a in access.MEMBERS for p in access.MEMBERS if "act" in access.permissions(a, p)}
+    assert allowed - acting == {("sarah", "ruth")}
 
 
 def test_child_can_never_receive_a_grant(monkeypatch):
@@ -58,7 +61,7 @@ def test_self_access_and_household_view(c):
         "sarah": "allowed", "daniel": "restricted", "emma": "allowed", "ruth": "allowed"}
     child = c.get("/v1/profiles", headers=as_user("emma")).json()
     assert [p["id"] for p in child if p["access"] == "allowed"] == ["emma"]
-    assert "access" not in c.get("/v1/profiles").json()[0]
+    assert c.get("/v1/profiles").status_code == 401
 
 
 @pytest.mark.parametrize("actor,pid", [("emma", "sarah"), ("emma", "daniel"), ("emma", "ruth"),
@@ -130,7 +133,7 @@ def test_agent_operations_respect_permissions(c):
 def test_background_reviews_use_only_each_patient_context(c):
     say(c, "sarah", "sarah", "I woke up coughing twice this week.", "cough").raise_for_status()
     c.app.state.service.model.contexts.clear()
-    c.post("/v1/demo/advance", json={}).raise_for_status()
+    c.post("/v1/demo/advance", headers=as_user("sarah"), json={}).raise_for_status()
     contexts = c.app.state.service.model.contexts
     assert {ctx["profile_id"] for ctx in contexts} == set(access.MEMBERS)
     with connect(c.app.state.service.path) as db:
