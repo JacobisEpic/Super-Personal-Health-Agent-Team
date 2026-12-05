@@ -35,6 +35,8 @@ ZONE_ALIASES = {"est": "America/New_York", "edt": "America/New_York", "et": "Ame
 CONFIRMS = re.compile(r"\b(confirm(ed|ing)?|booked|scheduled|all set|you're set|you are set|got (you|him|her|them) down|"
                       r"put (you|him|her|them) down|see (you|him|her|them)|reserved)\b", re.I)
 NEGATES = re.compile(r"\b(not|no|can't|cannot|couldn't|unable|won't|unfortunately)\b|n't\b", re.I)
+DEFERS = re.compile(r"\b(call (you |him |her |them )?back|get back to (you|him|her|them)|(will|'ll|need to|have to) confirm|"
+                    r"let (you|him|her|them) know|follow up|tentative(ly)?|pencil(ed|led)? (you|him|her|them) in)\b", re.I)
 
 
 class VoiceError(Exception):
@@ -369,7 +371,8 @@ def confirmation_excerpt(turns):
     """The receptionist (ElevenLabs role 'user') must explicitly confirm. Returns the supporting exchange or None."""
     for i in range(len(turns) - 1, -1, -1):
         turn = turns[i]
-        if turn.role == "user" and CONFIRMS.search(turn.message) and not NEGATES.search(turn.message):
+        if turn.role == "user" and CONFIRMS.search(turn.message) and not NEGATES.search(turn.message) \
+                and not DEFERS.search(turn.message):
             prior = next((t for t in reversed(turns[:i]) if t.role == "agent"), None)
             lines = ([f"STAR: {prior.message}"] if prior else []) + [f"Receptionist: {turn.message}"]
             return "\n".join(lines)[:600]
