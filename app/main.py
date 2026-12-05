@@ -200,9 +200,16 @@ def create_app(path=None, provider=None, demo=None, interval=None):
         return app.state.service.reset(body.variant)
 
     @app.post("/v1/demo/advance")
-    def advance(body: Advance = Advance()):
+    def advance(actor: Actor, body: Advance = Advance()):
         require_demo()
-        return app.state.service.advance()
+        result = app.state.service.advance()
+        if actor is None:
+            return result
+        with connect(path) as db:
+            owners = {r["id"]: r["profile_id"] for r in rows(db, "SELECT id,profile_id FROM sources WHERE id IN (%s)"
+                      % ",".join("?" * len(result["injected_event_ids"])), tuple(result["injected_event_ids"]))}
+        return {**result, "runs": [r for r in result["runs"] if relationship(actor, r["profile_id"])],
+                "injected_event_ids": [i for i in result["injected_event_ids"] if relationship(actor, owners[i])]}
 
     @app.post("/v1/demo/environment/{pid}")
     def environment(pid: str, actor: Actor):

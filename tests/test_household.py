@@ -160,7 +160,8 @@ def test_synthetic_wearable_ingestion(c):
 def test_caregiver_first_person_report_is_not_patient_memory(c):
     reply = say(c, "ruth", "sarah", "I woke up coughing twice this week.", "caregiver-cough").json()
     assert not reply["extracted_memory_ids"] and reply["acting_user"] == "sarah"
-    assert not c.get("/v1/profiles/ruth/memory?kind=episodic", headers=as_user("ruth")).json()[-1]["category"] == "symptom"
+    memory = c.get("/v1/profiles/ruth/memory?kind=episodic", headers=as_user("ruth")).json()
+    assert memory and all(m["category"] != "symptom" for m in memory)
 
 
 def test_cors_preflight_allows_acting_user_header(tmp_path, monkeypatch):
@@ -169,3 +170,10 @@ def test_cors_preflight_allows_acting_user_header(tmp_path, monkeypatch):
         res = client.options("/v1/household", headers={"Origin": "http://star.example", "Access-Control-Request-Method": "GET",
                                                        "Access-Control-Request-Headers": "x-acting-user"})
     assert res.status_code == 200 and "x-acting-user" in res.headers["access-control-allow-headers"].lower()
+
+
+def test_clock_advance_reports_only_accessible_profiles(c):
+    say(c, "sarah", "sarah", "I woke up coughing twice this week.", "cough").raise_for_status()
+    result = c.post("/v1/demo/advance", headers=as_user("emma"), json={}).json()
+    assert [r["profile_id"] for r in result["runs"]] == ["emma"] and not result["injected_event_ids"]
+    assert c.get("/v1/profiles/sarah/tasks", headers=as_user("sarah")).json()

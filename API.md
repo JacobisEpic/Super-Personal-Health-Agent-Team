@@ -105,7 +105,7 @@ List routes below a profile accept a bounded `limit` from 1 to 100.
 | GET | `/v1/demo/state` | Simulated clock, variant, model and worker status. |
 | POST | `/v1/demo/reset` | Optional `variant` of `main`, `no_care_plan`, `no_pollen` or `followup_confirmed`. Resets all household profiles. |
 | POST | `/v1/demo/environment/{profile_id}` | Injects one replay-safe synthetic environmental source at the current demo time. |
-| POST | `/v1/demo/advance` | Empty object or `{"checkpoint":"next_morning"}`. Returns clock, injected event IDs and scheduled run results. |
+| POST | `/v1/demo/advance` | Empty object or `{"checkpoint":"next_morning"}`. Returns clock, injected event IDs and scheduled run results (each with `profile_id`). With `X-Acting-User`, only accessible profiles' runs and events are listed. |
 | POST | `/v1/demo/confirm` | `profile_id`, `task_id`, `client_action_id`. Returns task state, confirmation source and audit trail. |
 
 Demo endpoints require `DEMO_MODE=true`.

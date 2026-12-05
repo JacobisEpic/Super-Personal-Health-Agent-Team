@@ -197,7 +197,7 @@ class Service:
                 db.execute("""UPDATE runs SET status=?,summary=?,finished_at=?,latency_ms=?,insight_ids=?,task_ids=?
                               WHERE profile_id=? AND id=?""", (status, summary, utcnow(), round((monotonic()-started)*1000),
                                                                encode(ids), encode(tids), pid, rid))
-                return {"run_id": rid, "status": status, "summary": summary, "insight_ids": ids, "task_ids": tids}
+                return {"run_id": rid, "profile_id": pid, "status": status, "summary": summary, "insight_ids": ids, "task_ids": tids}
 
             try:
                 output = ReviewOutput.model_validate(self.model.review(context))
