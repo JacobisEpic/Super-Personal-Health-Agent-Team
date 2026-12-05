@@ -83,7 +83,7 @@ def test_failed_review_is_a_failure_not_a_correct_negative(tmp_path):
     assert all("unexpected_error" in r["failure_categories"] for r in results)
     assert run.proactive_metrics(results)["tn"] == run.proactive_metrics(results)["fn"] == 0
     result = run.run_case(workflow, DownModel())  # no proposal to act on: recorded, not raised
-    assert not result["passed"] and "unexpected_error" in result["failure_categories"]
+    assert not result["passed"] and result["failure_categories"] == ["unexpected_error"]
 
 
 def test_judge_endpoint_never_receives_the_evaluated_provider_key(monkeypatch):
@@ -106,3 +106,6 @@ def test_compare_refuses_different_dataset_versions_and_reports_changes(tmp_path
     assert "| ground-allergy | high | PASS | FAIL |" in text and "not clinical validation" in text
     with pytest.raises(SystemExit, match="different dataset"):
         compare.compare(base, [{**r, "dataset_version": "other"} for r in base])
+    with pytest.raises(SystemExit, match="different cases"):
+        compare.compare(base, base[:10])
+    assert compare.latency([{"model_calls": [{"latency_ms": 100}, {"latency_ms": 200}]}])[1] == "195 ms"
