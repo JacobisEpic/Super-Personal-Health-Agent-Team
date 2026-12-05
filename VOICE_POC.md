@@ -43,7 +43,7 @@ uv sync --locked
 cp .env.example .env              # fill in the voice variables; .env is git-ignored
 uv run --locked --env-file .env python -m scripts.voice_smoke --dry-run      # no external call
 uv run --locked --env-file .env python -m scripts.voice_smoke --transcript --output .runtime/voice_result.json
-uv run --locked --env-file .env python -m scripts.voice_smoke --resume <conversation_id>   # re-poll, never redials
+uv run --locked --env-file .env python -m scripts.voice_smoke --resume <conversation_id>   # re-poll, never redials; works with VOICE_CALL_ENABLED=false
 uv run --locked python -m pytest -q -W error tests/test_voice.py               # offline tests
 ```
 
@@ -76,7 +76,7 @@ Values from the call are never filled in or guessed.
 
 - Fictional patient data only. One configured, consenting destination. Never a real provider.
 - Dialing requires `VOICE_CALL_ENABLED=true` plus typed `CALL` (CLI) or an explicit acknowledgement checkbox (browser).
-- `CallLedger` (`.runtime/voice_calls.json`) reserves a key **before** dialing. Ambiguous failures (timeout, connection drop, HTTP 5xx, success without an ID) keep the reservation and are never retried; only failures proven to place no call release it. Delete the ledger entry to deliberately call again.
+- `CallLedger` (`.runtime/voice_calls.json`) reserves a key **before** dialing. Ambiguous failures (timeout, connection drop, HTTP 5xx, unreadable HTTP 200, success without an ID) keep the reservation and are never retried; only failures proven to place no call release it. The smoke test and browser page share one key per scenario day, so neither can redial the other's call. Resume validates against the date window recorded with the original call. Delete the ledger entry to deliberately call again.
 - The adapter writes no care-task state. An appointment arrangement is not medical care.
 
 ## Integration contract (not implemented yet)
@@ -105,7 +105,7 @@ STAR's appointment workflow (`app/coordination.py` on the appointments branch) a
 
 ## Verification status
 
-- **Automated:** 47 voice tests plus the existing suite pass offline (`uv run --locked python -m pytest -q -W error`, 114 passed).
+- **Automated:** 51 voice tests plus the existing suite pass offline (`uv run --locked python -m pytest -q -W error`, 118 passed).
 - **Dry run:** verified locally with placeholder configuration; no request sent.
 - **Browser page:** served locally; state, masking and refusal while disabled verified with curl.
 - **Live call: NOT yet verified.** No ElevenLabs credentials were available in the build environment, and no ElevenLabs-initiated outbound conversation has been observed. The response-field handling follows the official API reference, not a captured live response.
