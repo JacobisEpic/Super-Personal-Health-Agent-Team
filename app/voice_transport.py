@@ -152,6 +152,9 @@ def settle(db, pid, tid, outcome, reasons=None):
     proposed = outcome.appointment_at
     if proposed == datetime.fromisoformat(call["approved_at"]):
         return confirm(db, pid, task, call, call["approved_at"], summary)
+    if proposed <= datetime.fromisoformat(now(db)) + timedelta(minutes=1):
+        return follow_up(db, pid, tid, ["offered_time_is_before_the_review_clock"], summary,
+                         f"The office offered {label(proposed.isoformat())}, which cannot be recorded")
     set_state(db, tid, "needs_approval", ["time_differs_from_approved_request"], proposed.isoformat(), summary)
     status_message(db, pid, tid, "VOICE_CHANGED", f"The office offered {label(proposed.isoformat())} instead of the approved "
                    f"{label(call['approved_at'])}. I have not saved it. Approve the new time or decline it.")
