@@ -23,10 +23,12 @@ Fictional patient data only. The only number dialed is `DEMO_CLINIC_PHONE_NUMBER
 
 ### Receptionist script (use a handset or earbuds, not speakerphone)
 
-1. STAR asks for a weekday morning. Say: "That day is full. I have Thursday at 9 AM."
-2. STAR declines Thursday and asks for another day. Say: "I can do Friday at 9 AM."
-3. STAR asks: "To confirm, Grace Sebasten is booked for Friday, \<date\> at 9:00 AM with Dr. Elena Rivera?" Say: "Yes."
+1. STAR asks whether a morning appointment in the coming week is available. Say: "I have Thursday at 9 AM."
+2. STAR says the family can't do Thursdays and proposes another morning with a time. Say: "Okay, that works."
+3. STAR asks: "To confirm, Grace Sebasten is booked for \<weekday\>, \<date\> at 9 AM with Dr. Elena Rivera?" Say: "Yes."
 4. STAR says "Thank you. Have a great day." and ends the call. Stay quiet.
+
+STAR does not listen while it is speaking: wait for it to finish, then answer in one sentence.
 
 A plain "Yes" counts only as the answer to STAR's question naming the day and time. No confirmation number is needed.
 ElevenLabs' own success flag is shown under **Call details** and does not decide the result.

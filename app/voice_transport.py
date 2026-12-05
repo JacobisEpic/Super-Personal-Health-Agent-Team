@@ -133,15 +133,18 @@ def call_request(db, pid, request):
         # The call opens by asking for one concrete day; the full limits travel in `scheduling_constraints`.
         opening = next((d for d in (first + timedelta(days=i) for i in range((last - first).days + 1))
                         if d not in ruled_out and not (limits["weekdays_only"] and d.weekday() >= 5)), None)
-        ask = f"{opening:%A}, {opening:%B} {opening.day}, in the morning" if opening else limits["label"]
+        first_time = time.fromisoformat(limits["earliest_time"])
+        suggest = (f" If you need to propose a time, propose {opening:%A}, {opening:%B} {opening.day} at "
+                   f"{max(first_time, time(9)):%I:%M %p}.".replace(" 0", " ")) if opening else ""
         return AppointmentRequest(
-            **common, preferred_window=ask[:200],
+            **common, preferred_window="a morning appointment in the coming week",
             earliest_date=date.fromisoformat(limits["earliest_date"]), latest_date=date.fromisoformat(limits["latest_date"]),
             weekdays_only=limits["weekdays_only"], earliest_time=time.fromisoformat(limits["earliest_time"]),
             latest_time=time.fromisoformat(limits["latest_time"]),
             busy=tuple((datetime.fromisoformat(b["starts_at"]), datetime.fromisoformat(b["ends_at"])) for b in busy),
             calendar_conflicts="; ".join(b["label"] for b in busy)[:600] or "None on file",
-            scheduling_constraints=(f"Only {limits['label']}. Any other time needs the family's approval before it is booked.")[:400])
+            scheduling_constraints=(f"Only {limits['label']}. Any other time needs the family's approval before it is booked."
+                                    + suggest)[:400])
     at = datetime.fromisoformat(request["starts_at"]).astimezone(zone)
     exact = f"{at:%A}, {at:%B} {at.day}, {at.year} at {at:%I:%M %p}".replace(" 0", " ")
     return AppointmentRequest(
