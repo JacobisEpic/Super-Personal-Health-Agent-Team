@@ -50,6 +50,8 @@ def latency(rows):
 def compare(a, b):
     if a[0]["dataset_version"] != b[0]["dataset_version"]:
         sys.exit("Runs use different dataset versions; refusing an unfair comparison.")
+    if {r["id"] for r in a} != {r["id"] for r in b}:
+        sys.exit("Runs cover different cases (e.g. --only); refusing an unfair comparison.")
     la, lb = label(a), label(b)
     out = [f"# STAR evaluation comparison", "", f"Synthetic data only; not clinical validation. Dataset `{a[0]['dataset_version']}`.", "",
            "| Field | A | B |", "|---|---|---|"]
