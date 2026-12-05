@@ -105,6 +105,28 @@ Voice is an optional transport for one explicitly approved appointment request (
 
 `app/static/app.js` has a minimal implementation of this contract; the existing 2.5 s refresh picks up every change.
 
+### Live agent compatibility (verified against the configured STAR agent)
+
+- The agent's prompt reads `{{scheduling_preferences}}`; the adapter sends it alongside `preferred_window` (the approved time, with its year).
+- The agent collects `scheduling_status` (`scheduled`, `no_availability`, `need_to_call_back`, `referred_to_portal`, `failed`), `confirmed_date`, `confirmed_time`, `confirmed_provider` and `clinic_notes`. `collected()` maps these onto the adapter's fields; only `scheduled` counts as confirmed.
+- `confirmed_time` may be 12-hour ("9:00 AM"). The agent collects no timezone, so the request's zone applies. If no year was spoken on the call and the collected date is outside the authorized range, it is read as the next occurrence of that month and day.
+
+### Real calendar
+
+`DEMO_CALENDAR=real` (the default when live calls are enabled) moves the whole fictional timeline by whole weeks, keeping weekdays and New York wall-clock times, so the review morning is the next Tuesday on or after today and every offered appointment is a real upcoming date. The offset is stored in the `calendar` table when the demo data is seeded or reset; an existing database keeps its timeline until it is reset. `fixed` keeps April 2026.
+
+### States and evidence
+
+| `task.stage` | Shown as |
+|---|---|
+| `ready_for_approval` | Ready for your approval (a prepared request, or a different time the office offered) |
+| `calling` | Calling the clinic (`task.voice.phase` is `initiated` or `in-progress`) |
+| `waiting` | Waiting for confirmation (call ended, result pending; also the simulated desk) |
+| `confirmed` | Appointment confirmed |
+| `unable_to_confirm` | Unable to confirm appointment (nothing saved) |
+
+`GET /v1/profiles/{pid}/tasks/{tid}/voice` returns the stored call: request sent, outcome with transcript and collected data, reasons, and timings (`call_duration_secs`, `post_call_processing_secs`, `total_secs`). The conversation shows it under **Call details**; Presenter tools has the same button.
+
 ### Browser demonstration
 
 ```sh

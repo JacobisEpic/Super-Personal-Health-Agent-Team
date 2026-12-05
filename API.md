@@ -170,3 +170,5 @@ ingestion the worker runs on every tick, then reviews affected profiles. Replays
 Chat: "Can you help me book his follow-up?" returns `extraction_status: "coordinated"` and `coordination` (same shape as
 `/coordinate`). The model may only request the six read-only tools; submission always requires `/approve`.
 Preferences such as "Dad prefers morning appointments." are stored as `category: "preference"` memory.
+
+`GET /v1/profiles/{pid}/tasks/{tid}/voice` returns the phone call behind a request (transcript, collected data, validation result, timings); 404 if no call was placed. Each task also carries `stage`: `ready_for_approval`, `calling`, `waiting`, `confirmed`, `unable_to_confirm` or `null`.

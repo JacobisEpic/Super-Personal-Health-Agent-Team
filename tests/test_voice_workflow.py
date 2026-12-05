@@ -194,3 +194,59 @@ def test_unfinished_call_times_out_to_follow_up(c, api):
     c.app.state.service.voice.poll_timeout = 0
     after = tick(c)
     assert after["state"] == "REQUESTED" and after["voice"]["reasons"] == ["poll_timeout"]
+
+
+def test_stage_phase_and_call_evidence_follow_the_actual_call(c, api):
+    task = prepared(c)
+    assert task["stage"] == "ready_for_approval"
+    assert c.get(f"{B}/tasks/{task['id']}/voice", headers=MAYA).status_code == 404
+    assert approve(c, task).json()["stage"] == "calling"
+    api.conversation = {"status": "processing"}
+    c.app.state.service.tick()
+    waiting, = c.get(B + "/tasks", headers=MAYA).json()
+    assert (waiting["stage"], waiting["voice"]["phase"], waiting["state"]) == ("waiting", "processing", "REQUESTED")
+    api.finish()
+    api.conversation["metadata"].update(start_time_unix_secs=1796480833, call_duration_secs=19)
+    c.app.state.service.tick()
+    done, = c.get(B + "/tasks", headers=MAYA).json()
+    assert done["stage"] == "confirmed"
+    call = c.get(f"{B}/tasks/{task['id']}/voice", headers=MAYA).json()
+    assert call["outcome"]["status"] == "confirmed" and [t["role"] for t in call["outcome"]["transcript"]] == ["agent", "user"]
+    assert call["timings"]["call_duration_secs"] == 19 and call["timings"]["total_secs"] >= 0
+    assert c.get(f"{B}/tasks/{task['id']}/voice", headers=DANIEL).status_code == 403
+
+
+def test_failed_call_is_unable_to_confirm_and_saves_nothing(c, api):
+    task = prepared(c)
+    approve(c, task)
+    api.conversation = {"status": "failed", "metadata": {"phone_call": {"call_sid": "CA9", "call_result": "no_answer"}}}
+    c.app.state.service.tick()
+    failed, = c.get(B + "/tasks", headers=MAYA).json()
+    assert (failed["stage"], failed["state"], failed["resolution_event_id"]) == ("unable_to_confirm", "REQUESTED", None)
+    assert not c.get(B + "/memory", headers=MAYA, params={"kind": "semantic"}).json() or \
+        all(m["category"] != "appointment" for m in c.get(B + "/memory", headers=MAYA).json())
+    assert approve(c, task, key="again").status_code == 409 and api.dials == 1
+
+
+def test_real_calendar_moves_the_fictional_timeline_onto_upcoming_dates(tmp_path, api):
+    from datetime import date, datetime
+    voice = VoiceTransport(VoiceConfig.from_env(ENV), tmp_path / "calls.json", api)
+    with TestClient(create_app(tmp_path / "real.db", MockModel(), demo=True, interval=3600, voice=voice, calendar="real")) as c:
+        task = prepared(c)
+        today = date.today()
+        options = c.post(f"{B}/tasks/{task['id']}/coordinate", headers=MAYA).json()["options"]
+        starts = [datetime.fromisoformat(o["starts_at"]) for o in options]
+        assert starts and all(0 < (s.date() - today).days <= 21 for s in starts)
+        chosen = datetime.fromisoformat(next(o["starts_at"] for o in options if o["slot_id"] == "slot_rv_2"))
+        assert (chosen.weekday(), chosen.hour, chosen.minute) == (4, 9, 0)
+        approve(c, task)
+        variables = api.sent["conversation_initiation_client_data"]["dynamic_variables"]
+        assert variables["current_date"] == f"{today:%B} {today.day}, {today.year}"
+        assert variables["scheduling_preferences"] == f"Friday, {chosen:%B} {chosen.day} at 9:00 AM, {chosen.year}"
+        api.finish({"scheduling_status": "scheduled", "confirmed_date": chosen.date().replace(year=2024).isoformat(),
+                    "confirmed_time": "9:00 AM", "confirmed_provider": "Dr. Rivera", "clinic_notes": None})
+        c.app.state.service.tick()
+        done, = c.get(B + "/tasks", headers=MAYA).json()
+        assert done["stage"] == "confirmed"
+        saved = c.get(B + "/sources", headers=MAYA, params={"source_type": "mock_provider"}).json()[0]
+        assert datetime.fromisoformat(saved["payload"]["appointment_at"]) == chosen

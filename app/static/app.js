@@ -338,11 +338,28 @@ function visitSummary(task) {
     showSheet("summary", "Visit summary", ...content, meta(summary.disclaimer));
   }, "Loading visit summary…");
 }
+const stages = {ready_for_approval: "Ready for your approval", calling: "Calling the clinic", waiting: "Waiting for confirmation", confirmed: "Appointment confirmed", unable_to_confirm: "Unable to confirm appointment"};
+function callDetails(task) {
+  return button("Call details", () => mutate(async () => {
+    const call = await api(taskPath(task, "voice"));
+    const {transcript = [], ...outcome} = call.outcome || {};
+    const t = call.timings;
+    const facts = [call.state === "pending" ? "Call in progress" : outcome.status ? "Result: " + outcome.status.replaceAll("_", " ") : "No result was retrieved",
+      t.call_duration_secs != null && "Call length " + Math.round(t.call_duration_secs) + " s",
+      t.post_call_processing_secs != null && "Result recorded " + t.post_call_processing_secs + " s after the call ended",
+      t.total_secs != null && "Approval to result " + t.total_secs + " s"].filter(Boolean);
+    showSheet("call", "Phone call to the demo office", meta(facts.join(" · ")),
+      ...(call.reasons.length ? [meta("Why: " + call.reasons.map(r => r.replaceAll("_", " ")).join(", "))] : []),
+      ...(outcome.evidence_excerpt ? [node("blockquote", outcome.evidence_excerpt)] : []),
+      details("Transcript (" + transcript.length + ")", ...(transcript.length ? transcript.map(turn => p((turn.role === "agent" ? "STAR: " : "Office: ") + turn.message)) : [meta("No transcript is available yet.")])),
+      details("Execution evidence", node("pre", JSON.stringify({conversation_id: call.conversation_id, call_sid: call.call_sid, phase: call.phase, approved_at: call.approved_at, proposed_at: call.proposed_at, timings: t, request: call.request, outcome}, null, 2))));
+  }, "Loading call details…"));
+}
 function renderUpdate(task, insight, confirmation, message) {
   const row = node("article", undefined, "turn update");
   row.append(node("div", "STAR · Care update", "byline"));
   if (task?.state === "RESOLVED" || confirmation) {
-    row.append(node("h3", "Appointment arranged"));
+    row.append(node("h3", stages.confirmed));
     row.append(p(confirmation ? name() + " · " + dateLabel(confirmation.payload.appointment_at, true) : "The scheduling desk confirmed the request. Appointment details are unavailable."));
     const provider = task?.actions.find(a => a.event_type === "REQUESTED")?.payload?.shared?.provider;
     if (provider) row.append(p(provider));
@@ -350,10 +367,10 @@ function renderUpdate(task, insight, confirmation, message) {
     if (task) row.append(button("Visit summary", () => visitSummary(task)));
     const sid = confirmation?.id || task.resolution_event_id;
     if (sid) row.append(sourceLink(sid, "Read confirmation"));
+    if (task?.voice?.conversation_id) row.append(callDetails(task));
   } else if (task?.state === "REQUESTED") {
     const voice = task.voice;
-    const heading = {pending: "Calling the office", needs_approval: "New time needs your approval", follow_up: "Needs follow-up"}[voice?.state] || "Waiting for confirmation";
-    row.append(node("h3", heading), p(message?.content || "A simulated appointment request was recorded for " + name() + "."));
+    row.append(node("h3", stages[task.stage] || stages.waiting), p(voice?.state === "follow_up" ? "The call to the office ended without a confirmed appointment for " + name() + "." : message?.content || "A simulated appointment request was recorded for " + name() + "."));
     if (voice?.state === "needs_approval") {
       row.append(p("The office offered " + voice.proposed_label + ". It is not saved until you approve it."));
       if (mayAct()) row.append(actions(
@@ -361,12 +378,14 @@ function renderUpdate(task, insight, confirmation, message) {
         button("Decline", () => voiceDecision(task, "decline"))));
       else row.append(meta("Approval requires permission to act."));
     }
+    if (voice?.state === "follow_up") row.append(meta("No appointment was saved."));
+    if (voice?.conversation_id) row.append(callDetails(task));
   } else if (task?.state === "DISMISSED") {
     row.append(p("Follow-up suggestion dismissed."));
   } else if (!task || !insight?.evidence_current || !task.evidence_current || task.state !== "PROPOSED") {
     row.append(p("This follow-up needs a fresh review before a request can be approved."));
   } else {
-    row.append(node("h3", insight.title), p(insight.summary));
+    row.append(node("h3", stages[task.stage] || insight.title), p(insight.summary));
     const links = actions();
     const needsChoice = task.requires_slot && task.request_status !== "prepared";
     if (needsChoice) links.append(button("Find appointment times", () => findTimes(task, insight), "primary"));
@@ -609,6 +628,7 @@ function renderDiagnostics() {
       showSheet("tools", "Scheduling activity", ...(record.tool_calls.length ? record.tool_calls.map(call =>
         details(call.tool.replaceAll("_", " "), node("pre", JSON.stringify(call.result, null, 2)))) : [meta("No scheduling tools have run for this request.")]));
     }, "Loading scheduling activity…")));
+    if (t.voice?.conversation_id) nodes.push(callDetails(t));
     if (t.actions.length) nodes.push(details("Request history", ...t.actions.map(a => meta(a.event_type.toLowerCase() + " · " + a.actor))));
   }
   if (!runs) nodes.push(unavailable("runs", "review activity"));
