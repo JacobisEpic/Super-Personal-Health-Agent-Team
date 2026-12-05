@@ -41,7 +41,7 @@ def collection(**values):
 GOOD = dict(appointment_confirmed=True, appointment_date="2026-12-07", appointment_time="09:30",
             appointment_timezone="America/New_York", provider_name="Dr. Morgan", confirmation_reference="MOR-123",
             failure_reason=None)
-TRANSCRIPT = [{"role": "agent", "time_in_call_secs": 0, "message": "Hi, I'm STAR calling for Grace Sebasten."},
+TRANSCRIPT = [{"role": "agent", "time_in_call_secs": 0, "message": "Hi, I'm STAR calling for Grace Sebastien."},
               {"role": "user", "time_in_call_secs": 4, "message": "I can offer Monday December 7th at 9:30."},
               {"role": "agent", "time_in_call_secs": 8, "message": "Monday at 9:30 works. Can you confirm that?"},
               {"role": "user", "time_in_call_secs": 12, "message": "Yes, she's confirmed for Monday at 9:30, reference MOR-123."}]
@@ -86,7 +86,7 @@ def test_dry_run_makes_no_request(monkeypatch, capsys):
     monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("prompted"))
     assert voice_smoke.main(["--dry-run"]) == 0
     out = capsys.readouterr().out
-    assert "+1••••••1234" in out and "+15550001234" not in out and "test-key" not in out and "Grace Sebasten" in out
+    assert "+1••••••1234" in out and "+15550001234" not in out and "test-key" not in out and "Grace Sebastien" in out
 
 
 def test_resume_uses_original_request_and_works_with_dialing_disabled(tmp_path, monkeypatch, capsys):
@@ -115,8 +115,8 @@ def test_outbound_request_construction():
     assert body["agent_id"] == "agent_star" and body["agent_phone_number_id"] == "phnum_1"
     assert body["to_number"] == "+15550001234"
     assert body["conversation_initiation_client_data"]["dynamic_variables"] == {
-        "patient_name": "Grace Sebasten", "provider_name": "Dr. Morgan", "appointment_reason": "Routine clinician-requested follow-up",
-        "preferred_window": "Weekday mornings", "caregiver_name": "Emily Sebasten", "current_date": "December 5, 2026",
+        "patient_name": "Grace Sebastien", "provider_name": "Dr. Morgan", "appointment_reason": "Routine clinician-requested follow-up",
+        "preferred_window": "Weekday mornings", "caregiver_name": "Maya Sebastien", "current_date": "December 5, 2026",
         "timezone": "America/New_York", "scheduling_preferences": "None on file", "calendar_conflicts": "None on file",
         "scheduling_constraints": "Weekday mornings, December 6 through December 19, between 08:00 AM and 12:00 PM",
         "follow_up_deadline": "Saturday, December 19, 2026"}
@@ -427,7 +427,7 @@ def test_a_plain_yes_confirms_only_after_the_agent_asks_to_confirm_a_specific_ti
         return evaluate(conversation(transcript=turns, analysis={"call_successful": flag,
                                                                  "data_collection_results": collection(**LIVE_12)}),
                         REQUEST, STARTED, "agent_star")
-    opening = [{"role": "agent", "message": "Can I book Grace Sebasten for Monday, December 7, 2026 at 9:30 AM with Dr. Morgan?"},
+    opening = [{"role": "agent", "message": "Can I book Grace Sebastien for Monday, December 7, 2026 at 9:30 AM with Dr. Morgan?"},
                {"role": "user", "message": "Yes."}]
     bare = run(opening + [{"role": "agent", "message": "Great, thank..."}, {"role": "user", "message": "It's always."}])
     assert bare.status == "review_required" and bare.reasons == ["no_explicit_receptionist_confirmation"]

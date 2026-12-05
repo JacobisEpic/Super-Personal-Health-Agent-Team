@@ -190,9 +190,9 @@ def demo_request(today=None):
     """The fixed fictional scenario used by the smoke test and demo page."""
     zone = "America/New_York"
     today = today or datetime.now(ZoneInfo(zone)).date()
-    return AppointmentRequest(patient_name="Grace Sebasten", provider_name="Dr. Morgan",
+    return AppointmentRequest(patient_name="Grace Sebastien", provider_name="Dr. Morgan",
                               appointment_reason="Routine clinician-requested follow-up", preferred_window="Weekday mornings",
-                              caregiver_name="Emily Sebasten", timezone=zone, current_date=today,
+                              caregiver_name="Maya Sebastien", timezone=zone, current_date=today,
                               earliest_date=today + timedelta(days=1), latest_date=today + timedelta(days=14))
 
 

@@ -6,15 +6,15 @@ Start STAR from the release checkout with the existing ChatGPT sign-in and voice
 uv run --locked --env-file .env python -m scripts.caregiver_demo
 ```
 
-Open [Emily’s conversation about Grace](http://127.0.0.1:18420/?actor=emily&patient=grace).
+Open [Maya’s conversation about Grace](http://127.0.0.1:18420/?actor=maya&patient=grace).
 On a fresh presentation database the launcher runs the live review before opening the server.
 The conversation and its recommendation persist across restarts in `.runtime/caregiver/star.sqlite3`.
 
 | Time | What to show |
 |---|---|
-| 0:00-0:12 | Read STAR’s follow-up offer. Emily’s earlier conversations are above it. |
+| 0:00-0:12 | Read STAR’s follow-up offer. Maya’s earlier conversations are above it. |
 | 0:12-0:30 | Ask “Why are you suggesting this?” STAR explains which observations fit Dr. Rivera’s instruction and links to the records. |
-| 0:30-0:50 | Say “Yes, please arrange that for me.” The approval sheet opens with the provider, deadline, morning preference, and the Thursdays Emily ruled out. |
+| 0:30-0:50 | Say “Yes, please arrange that for me.” The approval sheet opens with the provider, deadline, morning preference, and the Thursdays Maya ruled out. |
 | 0:50-1:00 | Review the details and choose **Approve and call the office** to start Devin’s voice workflow. |
 
 The phone conversation and confirmation can continue after the one-minute presentation.
