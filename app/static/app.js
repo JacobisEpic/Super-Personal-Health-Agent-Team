@@ -9,7 +9,7 @@ const state = {
 const titles = {conversation: "Conversation", records: "Health records", memory: "What STAR remembers", family: "Family & access"};
 const relationships = {self: "Your own record", parent_guardian: "Parent or guardian", authorized_caregiver: "Authorized caregiver"};
 const types = {ehr: "Clinical record", patient: "Reported in conversation", environment: "Simulated regional observation", wearable: "Synthetic device observation", mock_provider: "Simulated scheduling desk"};
-const paths = {messages: "messages", insights: "insights", tasks: "tasks", confirmations: "sources?source_type=mock_provider", records: "sources", memory: "memory", runs: "agent/runs", timeline: "timeline"};
+const paths = {messages: "messages", insights: "insights", tasks: "tasks", confirmations: "sources?source_type=mock_provider", records: "sources", clinical: "sources?source_type=ehr&limit=100", memory: "memory", runs: "agent/runs", timeline: "timeline"};
 const newId = () => globalThis.crypto?.randomUUID?.() || "msg-" + Date.now() + "-" + Math.random().toString(36).slice(2);
 const name = () => state.member?.display_name || "";
 const self = () => Boolean(state.member && state.member.id === state.actor);
@@ -185,7 +185,10 @@ function go(view, focus = true) {
     if (b.dataset.view === view) b.setAttribute("aria-current", "page");
     else b.removeAttribute("aria-current");
   });
-  if (state.member) render();
+  if (state.member) {
+    render();
+    if (view === "records") refresh();
+  }
   el("scroll").scrollTop = 0;
   if (focus) el("title").focus({preventScroll: true});
 }
@@ -248,6 +251,12 @@ function evidence(insight) {
   list.append(meta(insight.uncertainty));
   return list;
 }
+function dismissSuggestion(task) {
+  showSheet("dismiss", "Dismiss this suggestion?", p(task.title + " · " + name()),
+    p("No appointment request will be sent."),
+    actions(button("Dismiss suggestion", () => transition(task, "dismiss"), "primary"), button("Cancel", () => el("sheet").close())));
+  state.reviewed = task;
+}
 function reviewTask(task, insight) {
   const approval = button("Approve simulated request", () => transition(task, "approve"), "primary");
   approval.dataset.mutation = "approve";
@@ -261,8 +270,7 @@ function reviewTask(task, insight) {
   showSheet("review", "Review appointment request",
     meta("To the simulated scheduling desk"), node("blockquote", task.draft),
     p("Only this draft will be shared with the simulated scheduling desk." + (choices.length > 2 ? " Calling places one real phone call to the demo office number." : "")),
-    details("Why STAR brought this up", evidence(insight)), actions(...choices),
-    button("Dismiss suggestion", () => transition(task, "dismiss")));
+    details("Why STAR brought this up", evidence(insight)), actions(...choices));
   state.reviewed = task;
 }
 async function transition(task, operation, transport) {
@@ -358,7 +366,7 @@ function renderUpdate(task, insight, confirmation, message) {
   } else if (!task || !insight?.evidence_current || !task.evidence_current || task.state !== "PROPOSED") {
     row.append(p("This follow-up needs a fresh review before a request can be approved."));
   } else {
-    row.append(node("h3", insight.title), p(message?.content || insight.summary));
+    row.append(node("h3", insight.title), p(insight.summary));
     const links = actions();
     const needsChoice = task.requires_slot && task.request_status !== "prepared";
     if (needsChoice) links.append(button("Find appointment times", () => findTimes(task, insight), "primary"));
@@ -368,6 +376,7 @@ function renderUpdate(task, insight, confirmation, message) {
     links.append(button("Why this appeared", () => showSheet("evidence", "Why this appeared", evidence(insight))));
     row.append(links);
   }
+  if (task?.state === "PROPOSED" && mayAct()) row.append(button("Dismiss suggestion", () => dismissSuggestion(task)));
   if (insight && task?.state !== "PROPOSED") row.append(details("Original suggestion", p(insight.summary), evidence(insight)));
   return row;
 }
@@ -455,11 +464,17 @@ function renderSecondary() {
     return;
   }
   if (view === "conversation") return;
-  const data = state.data[view];
-  if (!changed("secondary", [view, data, view === "memory" && state.data.records?.map(r => r.id)])) return;
-  if (!data) { el("secondary").replaceChildren(unavailable(view, titles[view].toLowerCase())); return; }
+  let data = state.data[view];
+  const clinical = view === "records" ? state.data.clinical : undefined;
+  if (!changed("secondary", [view, data, clinical, view === "memory" && state.data.records?.map(r => r.id)])) return;
   const nodes = [];
-  for (const item of data) {
+  if (!data) nodes.push(unavailable(view, titles[view].toLowerCase()));
+  if (view === "records") {
+    if (!clinical) nodes.push(unavailable("clinical", "clinical records"));
+    const unique = new Map([...(clinical || []), ...(data || [])].map(record => [record.id, record]));
+    data = [...unique.values()].sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at));
+  }
+  for (const item of data || []) {
     const row = node("article", undefined, "row");
     if (view === "records") {
       row.append(meta(dateLabel(item.occurred_at) + " · " + (types[item.source_type] || "Source")), node("h3", item.source_name), p(item.payload.text), sourceLink(item.id));
@@ -478,11 +493,12 @@ function renderSecondary() {
 function render() {
   renderThread();
   renderSecondary();
-  if (state.sheet === "review" && state.reviewed) {
+  if (["review", "dismiss"].includes(state.sheet) && state.reviewed) {
     const previous = state.reviewed;
     const t = state.data.tasks?.find(x => x.id === previous.id);
     const i = state.data.insights?.find(x => x.task_id === previous.id);
-    if (!t || !i?.evidence_current || !t.evidence_current || t.state !== "PROPOSED" || t.revision !== previous.revision) {
+    const staleApproval = state.sheet === "review" && (!i?.evidence_current || !t?.evidence_current || t.revision !== previous.revision);
+    if (!t || t.state !== "PROPOSED" || staleApproval) {
       showSheet("changed", "Request needs review", p("The draft or its evidence changed or could not be verified. Return to the conversation to review the current request."), button("Return to conversation", () => go("conversation")));
     }
   }
@@ -490,7 +506,10 @@ function render() {
 async function refresh() {
   if (!state.member) return;
   const g = state.generation, seq = ++state.request;
-  const keys = Object.keys(paths).filter(k => !["runs","timeline"].includes(k) || state.sheet === "presenter");
+  const keys = Object.keys(paths).filter(k => {
+    if (k === "clinical") return state.view === "records";
+    return !["runs","timeline"].includes(k) || state.sheet === "presenter";
+  });
   const read = async (key, path) => {
     let result;
     try { result = await api(path); }
