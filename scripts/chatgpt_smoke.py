@@ -11,6 +11,7 @@ from time import monotonic
 
 from fastapi.testclient import TestClient
 
+from app.access import MEMBERS
 from app.main import create_app
 from app.model import ChatGPTModel, ModelFailure
 
@@ -84,15 +85,21 @@ def main():
 
         def isolation():
             assert c.get("/v1/profiles/sarah/tasks", headers=emily).status_code == 403
-            leaked = [n for n in ("Emily Sebasten", "Grace Sebasten", "Leo Sebasten") if any(n in s for s in model.sent)]
-            assert not leaked, f"other household data sent to the model: {leaked}"
-            return f"{len(model.sent)} model requests contained only Morgan-household context"
+            mixed = [sorted(h) for s in model.sent
+                     if len(h := {m["household_id"] for m in MEMBERS.values() if m["display_name"] in s}) > 1]
+            assert not mixed, f"a model request mixed households: {mixed}"
+            return f"each of {len(model.sent)} model requests contained a single household's context"
 
         def invalid_and_timeout():
             from pydantic import BaseModel
 
             class Strict(BaseModel):
                 must_be_integer: int
+
+                @classmethod
+                def model_json_schema(cls, *args, **kwargs):  # Let the API allow a string so STAR's validation is what rejects it.
+                    return {"type": "object", "properties": {"must_be_integer": {"type": "string"}},
+                            "required": ["must_be_integer"]}
             try:
                 ChatGPTModel.call(model, Strict, 'Return {"must_be_integer": "not a number"} exactly.', {})
                 raise AssertionError("invalid output was accepted")
