@@ -160,6 +160,8 @@ ingestion the worker runs on every tick, then reviews affected profiles. Replays
 | `POST /v1/profiles/{pid}/tasks/{tid}/coordinate` | view | Runs read-only tools: PCP, insurance card, eligibility, network, preferences, slots. Returns `{status, provider, coverage, eligibility, network, preferences, options[]}`; `status` is `available`, `none_available`, `provider_unavailable` or `no_provider`. |
 | `POST /v1/profiles/{pid}/tasks/{tid}/request` `{slot_id}` | act | Prepares the exact request and returns `{shared, task}`. The task `draft` and `revision` change, so earlier approvals are stale. |
 | `POST /v1/profiles/{pid}/tasks/{tid}/approve` | act | Revision-checked consent. Rechecks the slot (409 if taken) and provider (503 if offline; nothing submitted). Then `REQUESTED`. |
+| `POST /v1/profiles/{pid}/tasks/{tid}/approve` with `transport: "voice"` | act | Optional. Places one phone call for the approved request when `/health` reports `voice_enabled`; see [VOICE_POC.md](VOICE_POC.md). |
+| `POST /v1/profiles/{pid}/tasks/{tid}/voice/approve`, `/voice/decline` | act | Renewed approval or decline when the call returned a different time (`task.voice.state == "needs_approval"`). |
 | `POST /v1/demo/confirm` | act | Simulated provider confirmation at the selected slot; saves an `appointment` memory. |
 | `GET /v1/profiles/{pid}/tasks/{tid}/request` | view | Request record and every persisted tool call. |
 | `GET /v1/profiles/{pid}/tasks/{tid}/visit-summary` | view | Source-backed summary items; no diagnosis. |

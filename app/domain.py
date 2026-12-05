@@ -82,6 +82,13 @@ class Action(Model):
 
 class Approval(Action):
     expected_revision: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
+    # voice places one real phone call to the server-configured demo number; it is never the default.
+    transport: Literal["simulated", "voice"] = "simulated"
+
+
+class ChangedTime(Action):
+    """Renewed approval for the appointment a call returned when it differs from the approved request."""
+    proposed_at: AwareDatetime
 
 
 class Confirmation(Action):

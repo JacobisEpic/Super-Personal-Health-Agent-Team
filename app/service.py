@@ -1,3 +1,4 @@
+import logging
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, time, timedelta
 import re
@@ -16,6 +17,7 @@ from .fixtures import fixture, morning_environment, seed, upstream_due
 from .model import ModelFailure, correction
 from .store import (MORNING, PROFILES, add_memory, connect, encode, initialize, insert_event, now,
                     one, plan_id, profile, scoped, uid, utc, utcnow)
+from .voice_transport import decide
 from .workflow import EvidenceError, act, apply_confirmation, propose, task_detail
 
 URGENT = re.compile(r"\b(can(?:not|'t|’t) breathe|struggling to breathe|gasping for (?:air|breath)|"
@@ -27,8 +29,8 @@ SAFETY_REPLY = "If you are having severe trouble breathing or another medical em
 
 
 class Service:
-    def __init__(self, path, model, demo=True):
-        self.path, self.model, self.demo = path, model, demo
+    def __init__(self, path, model, demo=True, voice=None):
+        self.path, self.model, self.demo, self.voice = path, model, demo, voice
         self.locks = {pid: RLock() for pid in PROFILES}
         initialize(path)
         with connect(path) as db:
@@ -261,6 +263,11 @@ class Service:
         return {"clock": clock, "created": [{"profile_id": p, "event_id": i} for p, i in created], "runs": runs}
 
     def tick(self, initiator="worker"):
+        if self.voice:
+            try:
+                self.voice.poll(self)
+            except Exception as exc:  # A voice lookup problem must not stop reviews.
+                logging.getLogger(__name__).error("Voice poll failed (%s)", type(exc).__name__)
         self.sync()
         results = []
         for pid in PROFILES:
@@ -292,9 +299,13 @@ class Service:
                 injected = morning_environment(db, MORNING) if state["variant"] != "no_pollen" else []
             return {"clock": when, "injected_event_ids": injected, "runs": self.tick("demo_clock")}
 
-    def transition(self, pid, tid, action, client_id, expected_revision=None, actor=None):
+    def transition(self, pid, tid, action, client_id, expected_revision=None, actor=None, transport="simulated"):
         with self.lock(pid), connect(self.path) as db:
-            return act(db, pid, tid, action, client_id, expected_revision, actor or pid)
+            return act(db, pid, tid, action, client_id, expected_revision, actor or pid, self.voice, transport)
+
+    def voice_decision(self, pid, tid, actor, client_id, proposed_at=None):
+        with self.household(), connect(self.path) as db:
+            return decide(db, pid, tid, actor, client_id, proposed_at)
 
     def confirm(self, body):
         pid, tid = body.profile_id, body.task_id

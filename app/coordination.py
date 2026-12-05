@@ -162,8 +162,9 @@ def prepare_request(db, pid, tid, actor, slot_id):
     return shared
 
 
-def submit_request(db, pid, tid, actor):
-    """Called only from an approval. Rechecks availability so a changed slot requires a new review."""
+def submit_request(db, pid, tid, actor, dial=None):
+    """Called only from an approval. Rechecks availability so a changed slot requires a new review.
+    `dial` places the approved request by phone; it runs after every check and before any write."""
     request = one(db, "SELECT * FROM requests WHERE profile_id=? AND task_id=?", (pid, tid))
     if not request:
         return None
@@ -175,10 +176,12 @@ def submit_request(db, pid, tid, actor):
     if slot["status"] != "open":
         db.execute("UPDATE requests SET status='stale' WHERE task_id=?", (tid,))
         raise HTTPException(409, "That appointment time is no longer available. Choose another option and review again.")
+    call = dial(request) if dial else None
     db.execute("UPDATE slots SET status='held' WHERE id=?", (request["slot_id"],))
     db.execute("UPDATE requests SET status='submitted',updated_at=? WHERE task_id=?", (now(db), tid))
-    record(db, pid, tid, actor, "submit_appointment_request", {"slot_id": request["slot_id"]}, {"status": "submitted"})
-    return request
+    record(db, pid, tid, actor, "submit_appointment_request", {"slot_id": request["slot_id"]},
+           {"status": "submitted", **({"transport": "voice", "call": call["state"]} if call else {})})
+    return {**request, "call": call}
 
 
 def visit_summary(db, pid, tid):

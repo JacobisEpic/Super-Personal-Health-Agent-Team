@@ -1,0 +1,196 @@
+"""Voice as a transport for an approved appointment request. HTTP is stubbed; no test places a call."""
+from fastapi.testclient import TestClient
+import pytest
+
+from app.main import create_app
+from app.model import MockModel
+from app.voice import VoiceConfig
+from app.voice_transport import VoiceTransport
+from tests.test_voice import ENV, collection
+
+MAYA, DANIEL, B = {"X-Acting-User": "maya"}, {"X-Acting-User": "daniel"}, "/v1/profiles/raj"
+APPROVED = dict(appointment_confirmed=True, appointment_date="2026-04-17", appointment_time="09:00",
+                appointment_timezone="America/New_York", provider_name="Dr. Rivera", confirmation_reference="RIV-42",
+                failure_reason=None)
+TURNS = [{"role": "agent", "message": "Can you confirm that time for Raj Patel?"},
+         {"role": "user", "message": "Yes, he's confirmed, reference RIV-42."}]
+
+
+class ElevenLabs:
+    """Stub provider: counts dials and serves whatever conversation the test sets."""
+
+    def __init__(self):
+        self.dials, self.sent, self.lookups, self.start, self.conversation = 0, None, 0, None, {"status": "in-progress"}
+
+    def __call__(self, method, url, headers, body, timeout):
+        if method == "POST":
+            self.dials, self.sent = self.dials + 1, body
+            if isinstance(self.start, BaseException):
+                raise self.start
+            return self.start or (200, {"success": True, "conversation_id": "conv_9", "callSid": "CA9"})
+        self.lookups += 1
+        return 200, {"conversation_id": "conv_9", "agent_id": "agent_star", **self.conversation}
+
+    def finish(self, data=APPROVED, turns=TURNS, call_result="answered"):
+        self.conversation = {"status": "done", "transcript": turns,
+                             "metadata": {"phone_call": {"call_sid": "CA9", "call_result": call_result}},
+                             "analysis": {"call_successful": "success", "data_collection_results": collection(**data)}}
+
+
+@pytest.fixture
+def api():
+    return ElevenLabs()
+
+
+def app_client(tmp_path, api, **env):
+    voice = VoiceTransport(VoiceConfig.from_env({**ENV, **env}), tmp_path / "calls.json", api)
+    return TestClient(create_app(tmp_path / "patel.db", MockModel(), demo=True, interval=3600, voice=voice))
+
+
+@pytest.fixture
+def c(tmp_path, api):
+    with app_client(tmp_path, api) as client:
+        yield client
+
+
+def prepared(c, slot="slot_rv_2"):
+    c.post("/v1/demo/advance", headers=MAYA, json={}).raise_for_status()
+    task, = c.get(B + "/tasks", headers=MAYA).json()
+    res = c.post(f"{B}/tasks/{task['id']}/request", headers=MAYA, json={"slot_id": slot})
+    res.raise_for_status()
+    return res.json()["task"]
+
+
+def approve(c, task, transport="voice", key="approve"):
+    body = {"client_action_id": key, "expected_revision": task["revision"]}
+    return c.post(f"{B}/tasks/{task['id']}/approve", headers=MAYA, json={**body, **({"transport": transport} if transport else {})})
+
+
+def tick(c):
+    c.app.state.service.tick()
+    return c.get(B + "/tasks", headers=MAYA).json()[0]
+
+
+def saved(c):
+    return [m for m in c.get(B + "/memory?kind=semantic", headers=MAYA).json() if m["category"] == "appointment"]
+
+
+def texts(c):
+    return [m["content"] for m in c.get(B + "/messages", headers=MAYA).json()]
+
+
+def test_approval_calls_once_and_worker_records_the_confirmed_appointment(c, api):
+    task = prepared(c)
+    assert c.get("/health").json()["voice_enabled"] is True and api.dials == 0
+    called = approve(c, task).json()
+    assert called["state"] == "REQUESTED" and called["voice"]["state"] == "pending" and called["voice"]["conversation_id"] == "conv_9"
+    variables = api.sent["conversation_initiation_client_data"]["dynamic_variables"]
+    assert api.sent["to_number"] == "+15550001234" and variables["provider_name"] == "Dr. Elena Rivera"
+    assert variables["preferred_window"] == "Friday, April 17 at 9:00 AM" and variables["current_date"] == "April 14, 2026"
+    assert "SYN-RP-48213" not in str(api.sent) and any("calling the office now at +1" in t for t in texts(c))
+    requested = next(a for a in called["actions"] if a["event_type"] == "REQUESTED")
+    assert requested["actor"] == "voice call" and requested["payload"]["conversation_id"] == "conv_9"
+    assert approve(c, task).json()["state"] == "REQUESTED" and approve(c, task, key="again").status_code == 409
+    assert tick(c)["state"] == "REQUESTED" and api.lookups == 1  # Still in progress.
+    api.finish()
+    done = tick(c)
+    assert done["state"] == "RESOLVED" and done["voice"]["state"] == "confirmed" and api.dials == 1
+    lookups = api.lookups
+    assert tick(c)["state"] == "RESOLVED" and api.lookups == lookups  # Settled calls are not polled again.
+    assert any("Phone confirmation" in t and "Friday, April 17 at 9:00 AM" in t and "RIV-42" in t and "saved" in t for t in texts(c))
+    memory = c.get(B + "/memory?kind=semantic", headers=MAYA).json()
+    assert any(m["category"] == "appointment" and "April 17" in m["content"] for m in memory)
+    assert c.get(f"{B}/tasks/{task['id']}/request", headers=MAYA).json()["request"]["status"] == "confirmed"
+
+
+def test_default_and_disabled_keep_the_simulated_desk(tmp_path, api):
+    with app_client(tmp_path, api) as c:
+        task = prepared(c)
+        assert approve(c, task, None).json()["voice"] is None
+        done = c.post("/v1/demo/confirm", headers=MAYA, json={"client_action_id": "conf", "profile_id": "raj", "task_id": task["id"]})
+        assert done.json()["state"] == "RESOLVED" and api.dials == 0
+    with app_client(tmp_path / "off", api, VOICE_CALL_ENABLED="false") as c:
+        task = prepared(c)
+        assert c.get("/health").json()["voice_enabled"] is False
+        assert approve(c, task).status_code == 409 and api.dials == 0
+        assert approve(c, task, "simulated", "sim").json()["state"] == "REQUESTED"
+
+
+def test_different_time_needs_renewed_approval(c, api):
+    task = prepared(c)
+    approve(c, task).raise_for_status()
+    api.finish({**APPROVED, "appointment_date": "2026-04-20", "appointment_time": "08:30"})
+    waiting = tick(c)
+    assert waiting["state"] == "REQUESTED" and waiting["voice"]["state"] == "needs_approval"
+    assert waiting["voice"]["proposed_label"] == "Monday, April 20 at 8:30 AM"
+    assert any("offered Monday, April 20 at 8:30 AM instead" in t for t in texts(c))
+    assert not saved(c)
+    path = f"{B}/tasks/{task['id']}/voice/approve"
+    assert c.post(path, headers=DANIEL, json={"client_action_id": "x", "proposed_at": waiting["voice"]["proposed_at"]}).status_code == 403
+    assert c.post(path, headers=MAYA, json={"client_action_id": "x", "proposed_at": "2026-04-21T08:30:00-04:00"}).status_code == 409
+    body = {"client_action_id": "renew", "proposed_at": waiting["voice"]["proposed_at"]}
+    done = c.post(path, headers=MAYA, json=body).json()
+    assert done["state"] == "RESOLVED" and c.post(path, headers=MAYA, json=body).json()["state"] == "RESOLVED"
+    assert [a["event_type"] for a in done["actions"]] == ["APPROVED", "REQUESTED", "REAPPROVED", "CONFIRMED", "RESOLVED"]
+    memory = c.get(B + "/memory?kind=semantic", headers=MAYA).json()
+    assert any("April 20 at 8:30 AM" in m["content"] for m in memory) and api.dials == 1
+    with_slots = c.get(f"{B}/tasks/{task['id']}/request", headers=MAYA).json()["request"]
+    assert with_slots["slot_id"] == "slot_rv_3" and with_slots["status"] == "confirmed"
+
+
+def test_declined_change_and_unconfirmed_calls_leave_the_task_for_follow_up(c, api):
+    task = prepared(c)
+    approve(c, task).raise_for_status()
+    api.finish({**APPROVED, "appointment_time": "11:00"})
+    assert tick(c)["voice"]["state"] == "needs_approval"
+    declined = c.post(f"{B}/tasks/{task['id']}/voice/decline", headers=MAYA, json={"client_action_id": "no"}).json()
+    assert declined["state"] == "REQUESTED" and declined["voice"]["state"] == "follow_up"
+    assert not saved(c) and api.dials == 1
+    # The non-voice path can still finish the request.
+    done = c.post("/v1/demo/confirm", headers=MAYA, json={"client_action_id": "conf", "profile_id": "raj", "task_id": task["id"]})
+    assert done.json()["state"] == "RESOLVED"
+
+
+@pytest.mark.parametrize("finish,reason", [
+    (dict(data={**APPROVED, "appointment_confirmed": False, "failure_reason": "no openings"}), "not_confirmed"),
+    (dict(call_result="voicemail"), "call_voicemail"),
+    (dict(turns=[TURNS[0], {"role": "user", "message": "I'll call you back to confirm."}]), "no_explicit_receptionist_confirmation"),
+    (dict(data={**APPROVED, "provider_name": "Dr. Chen"}), "provider_mismatch")])
+def test_invalid_outcomes_never_resolve(c, api, finish, reason):
+    task = prepared(c)
+    approve(c, task).raise_for_status()
+    api.finish(**finish)
+    after = tick(c)
+    assert after["state"] == "REQUESTED" and after["voice"]["state"] == "follow_up" and reason in after["voice"]["reasons"]
+    assert any("did not confirm an appointment" in t for t in texts(c))
+    assert not saved(c) and api.dials == 1
+
+
+def test_definite_failure_rejects_approval_and_ambiguous_failure_never_redials(c, api):
+    task = prepared(c)
+    api.start = (401, {"detail": "bad key"})
+    assert approve(c, task).status_code == 502
+    assert c.get(B + "/tasks", headers=MAYA).json()[0]["state"] == "PROPOSED"
+    api.start = TimeoutError()
+    unsure = approve(c, task, key="second").json()
+    assert unsure["state"] == "REQUESTED" and unsure["voice"]["reasons"] == ["ambiguous_initiation"] and api.dials == 2
+    assert tick(c)["voice"]["state"] == "follow_up" and api.lookups == 0
+    assert any("will not call again automatically" in t for t in texts(c))
+
+
+def test_restart_resumes_polling_and_a_lost_commit_adopts_the_call(tmp_path, api):
+    with app_client(tmp_path, api) as c:
+        task = prepared(c)
+        c.app.state.service.voice.ledger.update(task["id"], state="pending", conversation_id="conv_9", call_sid="CA9")
+        assert approve(c, task).json()["voice"]["conversation_id"] == "conv_9" and api.dials == 0
+    api.finish()
+    with app_client(tmp_path, api) as c:
+        assert tick(c)["state"] == "RESOLVED" and api.dials == 0
+
+
+def test_unfinished_call_times_out_to_follow_up(c, api):
+    task = prepared(c)
+    approve(c, task).raise_for_status()
+    c.app.state.service.voice.poll_timeout = 0
+    after = tick(c)
+    assert after["state"] == "REQUESTED" and after["voice"]["reasons"] == ["poll_timeout"]

@@ -364,9 +364,11 @@ def _zone(value):
 
 
 def _same_name(a, b):
+    """Same person, allowing a surname alone ("Dr. Rivera" for "Dr. Elena Rivera")."""
     def norm(s):
-        return re.sub(r"[^a-z]", "", re.sub(r"\b(dr|doctor)\b\.?", "", (s or "").lower()))
-    return bool(norm(a)) and norm(a) == norm(b)
+        return re.findall(r"[a-z]+", re.sub(r"\b(dr|doctor)\b\.?", "", (s or "").lower()))
+    a, b = norm(a), norm(b)
+    return bool(a and b) and a[-1] == b[-1] and (set(a) <= set(b) or set(b) <= set(a))
 
 
 def transcript_turns(conversation):

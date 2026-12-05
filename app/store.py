@@ -13,7 +13,8 @@ START = "2026-04-13T21:00:00+00:00"
 MORNING = "2026-04-14T12:00:00+00:00"
 PROFILES = tuple(MEMBERS)
 JSON_FIELDS = {"payload", "structured_value", "trigger_conditions", "evidence", "result",
-               "retrieved_source_ids", "insight_ids", "task_ids", "reply_evidence_ids", "arguments", "shared"}
+               "retrieved_source_ids", "insight_ids", "task_ids", "reply_evidence_ids", "arguments", "shared",
+               "call_request", "reasons", "outcome"}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (singleton INTEGER PRIMARY KEY CHECK(singleton=1), clock TEXT, variant TEXT, mode TEXT);
 CREATE TABLE IF NOT EXISTS profiles (id TEXT PRIMARY KEY, household_id TEXT, display_name TEXT, timezone TEXT, demo_region TEXT, next_review TEXT, dirty INTEGER DEFAULT 0);
@@ -52,6 +53,10 @@ CREATE TABLE IF NOT EXISTS tool_calls (
 CREATE TABLE IF NOT EXISTS requests (
  task_id TEXT PRIMARY KEY REFERENCES tasks(id), profile_id TEXT NOT NULL REFERENCES profiles(id), provider_id TEXT,
  slot_id TEXT REFERENCES slots(id), starts_at TEXT, shared TEXT, status TEXT, created_at TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS voice_calls (
+ task_id TEXT PRIMARY KEY REFERENCES tasks(id), profile_id TEXT NOT NULL REFERENCES profiles(id), state TEXT,
+ conversation_id TEXT, call_sid TEXT, call_request TEXT, approved_at TEXT, proposed_at TEXT, reasons TEXT, outcome TEXT,
+ started_at TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS actions (
  id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id), task_id TEXT REFERENCES tasks(id),
  event_type TEXT, actor TEXT, occurred_at TEXT, client_action_id TEXT, payload TEXT,

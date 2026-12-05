@@ -5,8 +5,10 @@ from hashlib import sha256
 from fastapi import HTTPException
 
 from .context import citation, matches_trigger
-from .coordination import PCP, submit_request
+from .coordination import PCP, label, submit_request
 from .store import add_memory, encode, now, one, rows, scoped, uid
+
+VOICE_SOURCE = "Phone call to scheduling desk"
 
 
 class EvidenceError(ValueError):
@@ -110,6 +112,9 @@ def task_detail(db, pid, tid):
     task["request_status"] = request["status"] if request else None
     task["coordinated"] = bool(one(db, "SELECT id FROM tool_calls WHERE profile_id=? AND task_id=? LIMIT 1", (pid, tid)))
     task["requires_slot"] = task["action_type"] == "arrange_followup" and pid in PCP
+    call = one(db, "SELECT * FROM voice_calls WHERE profile_id=? AND task_id=?", (pid, tid))
+    task["voice"] = call and {**{k: call[k] for k in ("state", "conversation_id", "approved_at", "proposed_at", "reasons")},
+                              "proposed_label": call["proposed_at"] and label(call["proposed_at"])}
     return task
 
 
@@ -118,7 +123,7 @@ def status_message(db, pid, tid, state, text, source_id=None):
                source_id, f"status-{tid}-{state}", "status", encode({"kind": "status", "task_id": tid, "state": state})))
 
 
-def act(db, pid, tid, action, client_id, expected_revision=None, actor="patient"):
+def act(db, pid, tid, action, client_id, expected_revision=None, actor="patient", voice=None, transport="simulated"):
     task = task_detail(db, pid, tid)
     if any(a["event_type"] == action and a["client_action_id"] == client_id for a in task["actions"]):
         return task
@@ -132,13 +137,23 @@ def act(db, pid, tid, action, client_id, expected_revision=None, actor="patient"
     if action == "APPROVED" and task["action_type"] == "arrange_followup" and PCP.get(pid) and \
             not one(db, "SELECT task_id FROM requests WHERE task_id=?", (tid,)):
         raise HTTPException(409, "Choose an appointment option to prepare the request before approval.")
-    request = submit_request(db, pid, tid, actor) if action == "APPROVED" else None
-    audit(db, pid, tid, action, actor, client_id)
+    dial = None
+    if action == "APPROVED" and transport == "voice":
+        if not voice or not voice.available:
+            raise HTTPException(409, "Phone calls are not enabled on this server. Approve the simulated request instead.")
+        if not one(db, "SELECT task_id FROM requests WHERE task_id=?", (tid,)):
+            raise HTTPException(409, "A phone call needs a chosen appointment. Approve the simulated request instead.")
+        dial = lambda request: voice.dial(db, pid, tid, actor, request)
+    request = submit_request(db, pid, tid, actor, dial) if action == "APPROVED" else None
+    audit(db, pid, tid, action, actor, client_id, {"transport": transport} if dial else None)
     if action == "APPROVED":
-        rid = audit(db, pid, tid, "REQUESTED", "simulated scheduling desk", client_id,
-                    {"draft": task["draft"], **({"shared": request["shared"]} if request else {})})
+        call = request and request["call"]
+        rid = audit(db, pid, tid, "REQUESTED", "voice call" if call else "simulated scheduling desk", client_id,
+                    {"draft": task["draft"], **({"shared": request["shared"]} if request else {}),
+                     **({"transport": "voice", "conversation_id": call["conversation_id"]} if call else {})})
         db.execute("UPDATE tasks SET request_id=? WHERE profile_id=? AND id=?", (rid, pid, tid))
-        status_message(db, pid, tid, "REQUESTED", "I sent the approved request to the simulated scheduling desk. "
+        status_message(db, pid, tid, "REQUESTED", call["message"] if call else
+                       "I sent the approved request to the simulated scheduling desk. "
                        "It stays pending until the office confirms.")
     return task_detail(db, pid, tid)
 
@@ -158,7 +173,8 @@ def apply_confirmation(db, source):
     if task or payload.get("task_id"):
         if not task or task["id"] != payload.get("task_id") or task["state"] != "REQUESTED":
             raise HTTPException(409, "Confirmation must match a requested task and its plan")
-        audit(db, pid, task["id"], "CONFIRMED", "simulated scheduling desk", source["external_id"], payload)
+        desk = "voice call" if source["source_name"] == VOICE_SOURCE else "simulated scheduling desk"
+        audit(db, pid, task["id"], "CONFIRMED", desk, source["external_id"], payload)
         audit(db, pid, task["id"], "RESOLVED", "agent", source["external_id"], {"scope": "appointment arrangement only"})
         db.execute("UPDATE tasks SET resolution_event_id=? WHERE profile_id=? AND id=?", (source["id"], pid, task["id"]))
         status_message(db, pid, task["id"], "CONFIRMED", payload["text"] + " I saved this appointment.", source["id"])

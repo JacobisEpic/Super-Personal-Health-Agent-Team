@@ -1,7 +1,7 @@
 # Live voice appointment proof of concept
 
 STAR places one real outbound phone call through ElevenLabs' native Twilio integration, negotiates a **fictional** appointment with a consenting human acting as a receptionist, polls for the result, and validates it into a typed outcome.
-It is standalone: nothing in STAR's main app, database or care-task workflow is modified.
+The adapter is standalone; `app/voice_transport.py` connects it to STAR's appointment workflow as an optional transport.
 
 ## Architecture
 
@@ -77,20 +77,42 @@ Values from the call are never filled in or guessed.
 - Fictional patient data only. One configured, consenting destination. Never a real provider.
 - Dialing requires `VOICE_CALL_ENABLED=true` plus typed `CALL` (CLI) or an explicit acknowledgement checkbox (browser).
 - `CallLedger` (`.runtime/voice_calls.json`) reserves a key **before** dialing. Ambiguous failures (timeout, connection drop, HTTP 5xx, unreadable HTTP 200, success without an ID) keep the reservation and are never retried; only failures proven to place no call release it. The smoke test and browser page share one key per scenario day, so neither can redial the other's call. Resume validates against the date window recorded with the original call. Delete the ledger entry to deliberately call again.
-- The adapter writes no care-task state. An appointment arrangement is not medical care.
+- The adapter writes no care-task state; only `app/voice_transport.py` does, through the existing confirmation path. An appointment arrangement is not medical care.
 
-## Integration contract (not implemented yet)
+## STAR integration
 
-STAR's appointment workflow (`app/coordination.py`, merged to `main` in PR #3) already prepares a request, takes patient approval, and records a `provider_confirmation` event through `apply_confirmation`. Voice should be an alternative *transport* for that request, not a second state machine:
+Voice is an optional transport for one explicitly approved appointment request (`app/voice_transport.py`). The simulated desk stays the default and is unchanged.
 
-1. **Invocation.** In `submit_request`, after approval and only when `VOICE_CALL_ENABLED=true`, build an `AppointmentRequest` from the prepared request (patient, provider, reason, slot window, requester) and call `place_call(client, ledger, key=task_id, request)`. Otherwise keep today's simulated desk.
-   **Disclosure.** Build the call's dynamic variables only from the prepared request's consented `shared` dict (`patient`, `provider`, `appointment`, `reason`, `insurance`, `requested_by`). The agent prompt must not disclose anything beyond it.
-2. **Association.** Store `conversation_id` and `call_sid` on the existing `requests` row (new nullable columns, or a `voice_calls` table keyed by `task_id`). The task stays `REQUESTED`. Use `task_id` as the ledger/idempotency key so a double approval cannot dial twice.
-3. **Restart.** The existing worker `tick()` finds `REQUESTED` tasks with a pending `conversation_id` and calls `get_conversation()` once per tick (non-blocking) instead of `wait_for_result()`; the persisted ID makes this restart-safe.
-4. **Confirmation.** For a `confirmed` outcome, ingest a `mock_provider` / `provider_confirmation` event with `external_id=conversation_id`, `task_id`, `plan_item_id`, `appointment_at=outcome.appointment_at`, and text containing `evidence_excerpt`. `apply_confirmation` then runs its existing checks and moves the task to `CONFIRMED`/`RESOLVED`. Replaying the same conversation is idempotent through the immutable-source rule.
-5. **Other outcomes.** `not_confirmed`, `review_required`, `call_failed` and timeouts record a tool call / audit entry and leave the task `REQUESTED` for human follow-up. They never resolve the plan.
-6. **Companion chat.** Post an agent message to the patient's conversation from the outcome: confirmed date/time and reference, or "the call did not confirm an appointment; a person needs to follow up".
-7. **Fallback.** With voice disabled or unconfigured, the simulated desk and `/v1/demo/confirm` behave exactly as today.
+1. **Approval.** `POST /v1/profiles/{pid}/tasks/{tid}/approve` accepts `"transport": "voice"` (default `"simulated"`). Voice is refused with 409 unless `VOICE_CALL_ENABLED=true` and the configuration is complete, and requires a prepared appointment.
+2. **One call.** After every existing approval check, STAR dials once with the task ID as the `CallLedger` key. Only the consented `shared` request is spoken (patient, provider, approved time, reason, requester). A failure proven to place no call returns 502 and leaves the task `PROPOSED`. An ambiguous failure keeps the approval, is never redialed, and is marked for follow-up. If an earlier approval dialed but did not commit, the next approval adopts that conversation instead of dialing.
+3. **Association.** `voice_calls` (keyed by `task_id`) stores `conversation_id`, `call_sid`, the request sent and the approved time. The `REQUESTED` audit entry carries the `conversation_id`.
+4. **Outcome.** The existing worker `tick()` does one `GET` per pending call, so polling survives restarts. A call unfinished after 15 minutes is marked for follow-up.
+5. **Confirmation.** If `evaluate()` returns `confirmed` for exactly the approved time, STAR ingests a `provider_confirmation` event (`external_id=voice-<conversation_id>`) through `apply_confirmation`: the task resolves, the appointment is saved and the companion conversation is updated.
+6. **Different time.** A confirmed but different time is not saved. The call moves to `needs_approval`; `POST .../tasks/{tid}/voice/approve` with `{client_action_id, proposed_at}` records `REAPPROVED` and then the confirmation, and `POST .../voice/decline` hands off to a person.
+7. **Anything else** (`not_confirmed`, `review_required`, `call_failed`, timeout) leaves the task `REQUESTED` with a conversation message. `/v1/demo/confirm` still works for it.
+
+### Frontend contract (for Codex)
+
+| Field | Meaning |
+|---|---|
+| `GET /health` → `voice_enabled` | Show the "Approve and call the office" action only when true. |
+| approve body `transport: "voice"` | Places the call. Omit for the simulated desk. |
+| `task.voice` | `null`, or `{state, conversation_id, approved_at, proposed_at, proposed_label, reasons}`. |
+| `task.voice.state` | `pending` (call in progress), `confirmed`, `needs_approval`, `follow_up`, `superseded`. |
+| `needs_approval` | Offer `voice/approve` (send back `task.voice.proposed_at`) and `voice/decline`. Both need permission to act. |
+| Messages | Voice updates are ordinary `status` messages; `result.state` is `REQUESTED`, `VOICE_CHANGED`, `VOICE_FOLLOW_UP`, `VOICE_DECLINED` or `CONFIRMED`. |
+| Confirmation source | `source_name` is `Phone call to scheduling desk`. |
+
+`app/static/app.js` has a minimal implementation of this contract; the existing 2.5 s refresh picks up every change.
+
+### Browser demonstration
+
+```sh
+# .env: VOICE_CALL_ENABLED=true plus the four ElevenLabs/phone values
+uv run --locked --env-file .env python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+As Maya on Raj's profile: advance to the morning review, find appointment times, choose one, review the request, then **Approve and call the office**. Answer the phone as the receptionist and confirm the approved time. STAR records the appointment a few seconds after the call's analysis is ready. Each task can be called once; reset the demo to call again.
 
 ## Troubleshooting
 
@@ -106,7 +128,7 @@ STAR's appointment workflow (`app/coordination.py`, merged to `main` in PR #3) a
 
 ## Verification status
 
-- **Automated:** 52 voice tests plus the existing suite pass offline (`uv run --locked python -m pytest -q -W error`, 133 passed after merging `main`).
+- **Automated:** 175 tests pass offline (`uv run --locked python -m pytest -q -W error`), including 11 for the STAR workflow in `tests/test_voice_workflow.py`. All HTTP is stubbed.
 - **Dry run:** verified locally with placeholder configuration; no request sent.
 - **Browser page:** served locally; state, masking and refusal while disabled verified with curl.
 - **Live call: NOT yet verified.** No ElevenLabs credentials were available in the build environment, and no ElevenLabs-initiated outbound conversation has been observed. The response-field handling follows the official API reference, not a captured live response.
@@ -117,4 +139,3 @@ STAR's appointment workflow (`app/coordination.py`, merged to `main` in PR #3) a
 - Field nesting is taken from the API reference; the first live call should be saved with `--output` and compared.
 - Constraints are fixed for the demo (weekday mornings 08:00–12:00, next 14 days, America/New_York).
 - The browser page holds call state in memory; it resumes a `pending` ledger entry on restart but serves one call per day per scenario.
-- `wait_for_result` blocks; STAR integration should poll once per worker tick instead.

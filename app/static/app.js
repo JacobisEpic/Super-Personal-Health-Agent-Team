@@ -252,20 +252,35 @@ function reviewTask(task, insight) {
   const approval = button("Approve simulated request", () => transition(task, "approve"), "primary");
   approval.dataset.mutation = "approve";
   const cancel = button("Cancel", () => el("sheet").close());
+  const choices = [approval, cancel];
+  if (state.health?.voice_enabled && task.requires_slot) {
+    const call = button("Approve and call the office", () => transition(task, "approve", "voice"));
+    call.dataset.mutation = "approve";
+    choices.splice(1, 0, call);
+  }
   showSheet("review", "Review appointment request",
     meta("To the simulated scheduling desk"), node("blockquote", task.draft),
-    p("Only this draft will be shared with the simulated scheduling desk."),
-    details("Why STAR brought this up", evidence(insight)), actions(approval, cancel),
+    p("Only this draft will be shared with the simulated scheduling desk." + (choices.length > 2 ? " Calling places one real phone call to the demo office number." : "")),
+    details("Why STAR brought this up", evidence(insight)), actions(...choices),
     button("Dismiss suggestion", () => transition(task, "dismiss")));
   state.reviewed = task;
 }
-async function transition(task, operation) {
+async function transition(task, operation, transport) {
   if (state.busy || state.reviewed !== task || !mayAct()) return;
   await mutate(async () => {
     const body = {client_action_id: operation + "-" + task.id};
     if (operation === "approve") body.expected_revision = task.revision;
+    if (transport) body.transport = transport;
     await api(profilePath("tasks/" + encodeURIComponent(task.id) + "/" + operation), body);
     closeSheets();
+  }, "Recording your decision…");
+}
+function voiceDecision(task, operation) {
+  if (state.busy || !mayAct()) return;
+  return mutate(async () => {
+    const body = {client_action_id: "voice-" + operation + "-" + task.id};
+    if (operation === "approve") body.proposed_at = task.voice.proposed_at;
+    await api(taskPath(task, "voice/" + operation), body);
   }, "Recording your decision…");
 }
 function appointmentOptions(task, insight, found) {
@@ -323,12 +338,21 @@ function renderUpdate(task, insight, confirmation, message) {
     row.append(p(confirmation ? name() + " · " + dateLabel(confirmation.payload.appointment_at, true) : "The scheduling desk confirmed the request. Appointment details are unavailable."));
     const provider = task?.actions.find(a => a.event_type === "REQUESTED")?.payload?.shared?.provider;
     if (provider) row.append(p(provider));
-    row.append(meta("Simulated confirmation. Attendance is unknown."));
+    row.append(meta((confirmation?.source_name?.startsWith("Phone call") ? "Confirmed by phone with the demo office" : "Simulated confirmation") + ". Attendance is unknown."));
     if (task) row.append(button("Visit summary", () => visitSummary(task)));
     const sid = confirmation?.id || task.resolution_event_id;
     if (sid) row.append(sourceLink(sid, "Read confirmation"));
   } else if (task?.state === "REQUESTED") {
-    row.append(node("h3", "Waiting for confirmation"), p(message?.content || "A simulated appointment request was recorded for " + name() + "."));
+    const voice = task.voice;
+    const heading = {pending: "Calling the office", needs_approval: "New time needs your approval", follow_up: "Needs follow-up"}[voice?.state] || "Waiting for confirmation";
+    row.append(node("h3", heading), p(message?.content || "A simulated appointment request was recorded for " + name() + "."));
+    if (voice?.state === "needs_approval") {
+      row.append(p("The office offered " + voice.proposed_label + ". It is not saved until you approve it."));
+      if (mayAct()) row.append(actions(
+        button("Approve new time", () => voiceDecision(task, "approve"), "primary"),
+        button("Decline", () => voiceDecision(task, "decline"))));
+      else row.append(meta("Approval requires permission to act."));
+    }
   } else if (task?.state === "DISMISSED") {
     row.append(p("Follow-up suggestion dismissed."));
   } else if (!task || !insight?.evidence_current || !task.evidence_current || task.state !== "PROPOSED") {
