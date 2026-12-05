@@ -204,6 +204,22 @@ def test_different_symptom_with_sleep_does_not_overwrite_cough(c):
     assert active["headache"] == headache_id
 
 
+def test_unlinked_withdrawal_rejected_as_unmatched_correction(c):
+    class UnlinkedWithdrawal(MockModel):
+        def chat(self, text, ctx):
+            out = super().chat(text, ctx).model_dump()
+            for fact in out["facts"]:
+                fact["correction_of"] = None
+            return out
+
+    message(c, REPORT, "cough-report").raise_for_status()
+    c.post("/v1/demo/advance").raise_for_status()
+    c.app.state.service.model = UnlinkedWithdrawal()
+    res = message(c, "Actually, I was not coughing at night.", "unlinked-withdrawal")
+    assert res.status_code == 503
+    assert len(c.get(BASE + "/memory?kind=episodic").json()) == 1
+
+
 def test_confirmation_text_is_human_readable(c):
     message(c, REPORT, "report").raise_for_status()
     c.post("/v1/demo/advance").raise_for_status()

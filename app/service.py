@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from .context import retrieve
+from .context import is_negated, retrieve
 from .domain import ChatOutput, ReviewOutput
 from .fixtures import fixture, morning_environment, seed
 from .model import ModelFailure, correction
@@ -105,6 +105,7 @@ class Service:
                             plan_ids = {task["plan_item_id"] for task in context["tasks"]}
                             evidence = [p["source_id"] for p in context["plans"] if p["id"] in plan_ids]
                             evidence.extend(t["resolution_event_id"] for t in context["tasks"] if t["resolution_event_id"])
+                        active_patient_keys = {f["canonical_key"] for f in context["facts"] if f["source_type"] == "patient"}
                         seen = set()
                         for fact in output.facts:
                             if fact.source_excerpt not in body.message or any(
@@ -118,6 +119,10 @@ class Service:
                                 and f["kind"] == fact.kind and f["category"] == fact.category for f in context["facts"]
                             )):
                                 raise EvidenceError("invalid_correction")
+                            if not fact.correction_of and correction(body.message) and (
+                                fact.canonical_key in active_patient_keys or is_negated(fact.source_excerpt)
+                            ):
+                                raise EvidenceError("unmatched_correction")
                             mids.append(add_memory(db, pid, source, fact.kind, fact.category, fact.canonical_key,
                                         fact.source_excerpt, {"frequency": fact.frequency,"time_window": fact.time_window}, fact.correction_of))
                         reply = self.render_reply(output, context, mids)

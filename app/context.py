@@ -46,6 +46,12 @@ def citation(context, sid, role, fact=None):
             "occurred_at": s["time"], **({"memory_id": fact["id"]} if fact else {})}
 
 
+def is_negated(text):
+    # Count corrections such as "once, not twice" retain an affirmative observation.
+    polarity_text = re.sub(r"\bnot (?:once|twice|three times|\d+ times)\b", "", text.lower())
+    return bool(re.search(r"\b(no|not|never|without|denies|stopped|(?:was|were|have|did|do|is|are)n['’]t)\b", polarity_text))
+
+
 def matches_trigger(conditions, report):
     """A conservative guard for the supported action: require a documented cue in the report."""
     def terms(text):
@@ -53,9 +59,7 @@ def matches_trigger(conditions, report):
                       r"during the night|in the middle of the night|awakened from sleep)\b", "nighttime", text.lower())
         return {w.removesuffix("s") for w in re.findall(r"[a-z]{3,}", text)} - {
             "symptom", "return", "recur", "again", "reported", "new", "the", "and", "patient", "with", "occur"}
-    # Count corrections such as "once, not twice" retain an affirmative observation.
-    polarity_text = re.sub(r"\bnot (?:once|twice|three times|\d+ times)\b", "", report.lower())
-    if re.search(r"\b(no|not|never|without|denies|stopped|(?:was|were|have|did|do|is|are)n['’]t)\b", polarity_text):
+    if is_negated(report):
         return False
     observed = terms(report)
     for condition in conditions:
