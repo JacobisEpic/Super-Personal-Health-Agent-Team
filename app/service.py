@@ -256,9 +256,10 @@ class Service:
 
     def sync(self, review=False):
         """Pull due records from the synthetic upstream feed. Replays are no-ops, so this is safe to repeat."""
-        with connect(self.path) as db:
-            clock, start = now(db), anchor(db)
-        created = [(e.profile_id, r["event_id"]) for e in upstream_due(start, clock) if (r := self.ingest(e))["created"]]
+        with self.household():  # A reset in between would otherwise receive records dated for the old scenario.
+            with connect(self.path) as db:
+                clock, start = now(db), anchor(db)
+            created = [(e.profile_id, r["event_id"]) for e in upstream_due(start, clock) if (r := self.ingest(e))["created"]]
         runs = [self.review(pid, "event", "sync") for pid in dict.fromkeys(p for p, _ in created)] if review else []
         return {"clock": clock, "created": [{"profile_id": p, "event_id": i} for p, i in created], "runs": runs}
 
