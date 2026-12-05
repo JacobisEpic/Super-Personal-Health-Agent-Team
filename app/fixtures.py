@@ -1,7 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 from .domain import Event
-from .store import MORNING, START, add_memory, encode, insert_event, one, utcnow
+from .store import MORNING, START, add_memory, encode, insert_event, one
 
 PROFILE_DATA = [("sarah", "Sarah Morgan"), ("daniel", "Daniel Morgan")]
 
@@ -12,8 +12,17 @@ def fixture(pid, sid, source, name, kind, when, text, **payload):
 
 
 def pollen(pid, when):
-    return fixture(pid, f"pollen-{when[:10]}", "environment", "Simulated regional feed", "environment_observation",
+    return fixture(pid, f"pollen-{when[:16]}", "environment", "Simulated regional feed", "environment_observation",
                    when, "High tree pollen reported for the synthetic New York region.")
+
+
+def morning_environment(db, when):
+    injected = []
+    for pid, sid in [("sarah", "env_a_pollen"), ("daniel", "env_b_pollen")]:
+        source, created = insert_event(db, pollen(pid, when), sid)
+        if created:
+            injected.append(source["id"])
+    return injected
 
 
 def seed(db, variant="main", demo=True):

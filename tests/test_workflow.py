@@ -5,11 +5,10 @@ from time import monotonic, sleep
 from fastapi.testclient import TestClient
 import pytest
 
-from app.domain import ChatOutput, Fact, ReviewOutput
-from app.fixtures import fixture, pollen
+from app.fixtures import fixture
 from app.main import create_app
 from app.model import MockModel, ModelFailure
-from app.store import connect, one
+from app.store import connect
 
 BASE = "/v1/profiles/sarah"
 MESSAGE = "Work's been fine, but I woke up coughing twice this week."

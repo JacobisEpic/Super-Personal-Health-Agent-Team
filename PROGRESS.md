@@ -13,3 +13,6 @@
 - A second condition and a newly ingested plan exercised the same action workflow without changing the engine.
 - The provider request/response boundary, malformed JSON, invalid schemas, unsupported answer excerpts and timeout handling were tested with a stub transport.
 - 31 offline tests passed with warnings treated as errors. The separate live smoke command exited 2 before any request because credentials were unavailable.
+- The local console passed a second desktop/mobile Chrome pass using pointer clicks with hit testing.
+- Final checks now include withdrawn symptoms, clinic records after a longer conversation, stale draft revisions, correction timestamps and one-minute simulated confirmation.
+- Setup, architecture, API integration, live smoke and presenter instructions are in the repository. A clean checkout verification remains.

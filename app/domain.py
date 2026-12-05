@@ -70,6 +70,10 @@ class Action(Model):
     client_action_id: Id
 
 
+class Approval(Action):
+    expected_revision: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
+
+
 class Confirmation(Action):
     profile_id: Id
     task_id: Id

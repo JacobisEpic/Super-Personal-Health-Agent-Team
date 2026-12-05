@@ -98,8 +98,7 @@ async function showSource(id) {
   } catch (e) { if (g === state.generation) notify(e.message, true); }
 }
 
-function renderRecords(timeline) {
-  const sources = timeline.filter(r => r.entry_type === "source" && r.source_type === "ehr");
+function renderRecords(sources) {
   el("record-count").textContent = sources.length;
   return sources.length ? sources.map(s => {
     const c = node("article", undefined, "item");
@@ -185,7 +184,9 @@ function renderTasks(data) {
     if (t.state === "PROPOSED" && !t.evidence_current) c.append(para("A supporting report was corrected. Review the new evidence before approval."));
     for (const [route, title] of [["approve", "Approve simulated request"], ["dismiss", "Dismiss"]]) {
       if (t.state === "PROPOSED" && (route === "dismiss" || t.evidence_current)) row.append(button(title, () => action(async () => {
-        await api("/v1/profiles/" + state.profile + "/tasks/" + t.id + "/" + route, {client_action_id: route + "-" + t.id});
+        const consent = {client_action_id: route + "-" + t.id};
+        if (route === "approve") consent.expected_revision = t.revision;
+        await api("/v1/profiles/" + state.profile + "/tasks/" + t.id + "/" + route, consent);
         return route === "approve" ? "Approved. A simulated request was recorded." : "Task dismissed.";
       }), route === "approve" ? "primary" : ""));
     }
@@ -217,13 +218,13 @@ async function refresh() {
   const g = state.generation;
   const seq = ++state.request;
   const base = "/v1/profiles/" + state.profile + "/";
-  const [timeline, messages, memory, insights, tasks, runs, system] = await Promise.all([
-    ...["timeline", "messages", "memory", "insights", "tasks", "agent/runs"].map(p => api(base+p)),
+  const [records, timeline, messages, memory, insights, tasks, runs, system] = await Promise.all([
+    ...["sources?source_type=ehr", "timeline", "messages", "memory", "insights", "tasks", "agent/runs"].map(p => api(base+p)),
     api(state.demo ? "/v1/demo/state" : "/health")
   ]);
   if (g !== state.generation || seq !== state.request) return;
   for (const [id, items, render] of [
-    ["records",timeline,renderRecords], ["timeline",timeline,renderTimeline], ["messages",messages,renderMessages],
+    ["records",records,renderRecords], ["timeline",timeline,renderTimeline], ["messages",messages,renderMessages],
     ["memory",memory,renderMemory], ["insights",insights,renderInsights], ["tasks",tasks,renderTasks], ["runs",runs,renderRuns]
   ]) {
     const signature = JSON.stringify(items);

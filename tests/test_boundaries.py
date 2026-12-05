@@ -4,7 +4,7 @@ import pytest
 
 from app.main import create_app
 from app.model import MockModel
-from app.store import connect, insert_event, one
+from app.store import connect, one
 from app.fixtures import fixture
 
 
@@ -101,3 +101,55 @@ def test_alternate_condition_and_ingress_contract(c):
     task, = c.get("/v1/profiles/daniel/tasks").json()
     assert task["plan_item_id"] == first["plan_items"]["followup"] and task["due_date"] == "2026-04-20"
     assert not c.get(BASE+"/tasks").json()
+
+
+def test_withdrawn_report_cannot_renew_proposal(c):
+    message(c, REPORT, "original").raise_for_status()
+    c.post(BASE+"/agent/review").raise_for_status()
+    message(c, "Actually, I was not coughing at night.", "withdrawn").raise_for_status()
+    assert c.post(BASE+"/agent/review").json()["status"] == "no_op"
+    assert not c.get(BASE+"/tasks").json()[0]["evidence_current"]
+
+
+def test_record_list_independent_of_recent_chat(c):
+    for n in range(28):
+        message(c, f"I had a headache this week. Entry {n}.", f"report-{n}").raise_for_status()
+    records = c.get(BASE+"/sources?source_type=ehr").json()
+    assert {r["id"] for r in records} == {"rec_a_discharge","rec_a_allergy","rec_a_pcp"}
+
+
+def test_review_cannot_substitute_draft_during_consent(c):
+    message(c, REPORT, "report").raise_for_status()
+    c.post(BASE+"/agent/review").raise_for_status()
+    before, = c.get(BASE+"/tasks").json()
+    message(c, "Actually, I coughed at night once, not twice.", "correct").raise_for_status()
+    c.post(BASE+"/agent/review").raise_for_status()
+    after, = c.get(BASE+"/tasks").json()
+    assert before["draft"] != after["draft"]
+    approve = f"{BASE}/tasks/{before['id']}/approve"
+    assert c.post(approve,json={"client_action_id":"stale","expected_revision":before["revision"]}).status_code == 409
+    result = c.post(approve,json={"client_action_id":"fresh","expected_revision":after["revision"]}).json()
+    assert result["state"] == "REQUESTED" and result["actions"][-1]["payload"]["draft"] == after["draft"]
+
+
+def test_confirmation_advances_one_minute_and_checkpoint_replays(c):
+    message(c, REPORT, "report").raise_for_status()
+    c.post("/v1/demo/advance").raise_for_status()
+    task, = c.get(BASE+"/tasks").json()
+    c.post(f"{BASE}/tasks/{task['id']}/approve",json={"client_action_id":"ok"}).raise_for_status()
+    result = c.post("/v1/demo/confirm",json={"profile_id":"sarah","task_id":task["id"],"client_action_id":"confirm-abc"}).json()
+    clock = c.get("/v1/demo/state").json()["clock"]
+    assert clock == "2026-04-14T12:01:00+00:00"
+    assert c.get(BASE+"/sources/"+result["resolution_event_id"]).json()["occurred_at"] == clock
+    replay = c.post("/v1/demo/advance").json()
+    assert replay["clock"] == clock and replay["runs"] == [] and replay["injected_event_ids"] == []
+    assert c.post("/v1/demo/environment/sarah").json()["created"]
+    assert not c.post("/v1/demo/environment/sarah").json()["created"]
+
+
+def test_future_correction_preserves_current_fact(c):
+    mid, = message(c,REPORT,"report").json()["extracted_memory_ids"]
+    event = fixture("sarah","future-correction","patient","Imported conversation","memory_correction",
+                    "2030-01-01T12:00:00Z","Actually, I coughed only once.",correction_of=mid)
+    assert c.post("/v1/events",json=event.model_dump(mode="json")).status_code == 422
+    assert c.get(BASE+"/memory?kind=episodic").json()[0]["id"] == mid

@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from .context import retrieve
 from .domain import ChatOutput, ReviewOutput
-from .fixtures import fixture, pollen, seed
+from .fixtures import fixture, morning_environment, seed
 from .model import ModelFailure, correction
 from .store import (MORNING, PROFILES, add_memory, connect, encode, initialize, insert_event, now,
                     one, plan_id, profile, scoped, uid, utc, utcnow)
@@ -217,21 +217,16 @@ class Service:
                 state = one(db, "SELECT * FROM settings")
                 when = max(MORNING, state["clock"])
                 db.execute("UPDATE settings SET clock=?", (when,))
-                injected = []
-                if state["variant"] != "no_pollen":
-                    for pid in PROFILES:
-                        src, created = insert_event(db, pollen(pid, when), "env_a_pollen" if pid == "sarah" else "env_b_pollen")
-                        if created:
-                            injected.append(src["id"])
+                injected = morning_environment(db, MORNING) if state["variant"] != "no_pollen" else []
             return {"clock": when, "injected_event_ids": injected, "runs": self.tick("demo_clock")}
 
-    def transition(self, pid, tid, action, client_id):
+    def transition(self, pid, tid, action, client_id, expected_revision=None):
         with self.lock(pid), connect(self.path) as db:
-            return act(db, pid, tid, action, client_id)
+            return act(db, pid, tid, action, client_id, expected_revision)
 
     def confirm(self, body):
         pid, tid = body.profile_id, body.task_id
-        with self.lock(pid), connect(self.path) as db:
+        with self.household(), connect(self.path) as db:
             task = task_detail(db, pid, tid)
             if task["state"] == "RESOLVED" and any(a["client_action_id"] == body.client_action_id and
                     a["event_type"] == "CONFIRMED" for a in task["actions"]):
@@ -239,7 +234,8 @@ class Service:
             if task["state"] != "REQUESTED":
                 raise HTTPException(409, "Approve the simulated request before confirmation")
             zone = ZoneInfo(profile(db, pid)["timezone"])
-            when = now(db)
+            when = (datetime.fromisoformat(now(db)) + timedelta(minutes=1)).isoformat()
+            db.execute("UPDATE settings SET clock=?", (when,))
             date = max(datetime.fromisoformat(task["due_date"]).date(), datetime.fromisoformat(when).astimezone(zone).date() + timedelta(days=1))
             appointment = datetime.combine(date, time(10, 30), zone).isoformat()
             event = fixture(pid, body.client_action_id, "mock_provider", "Simulated scheduling desk", "provider_confirmation",

@@ -1,5 +1,6 @@
 """Deterministic evidence and lifecycle policy for the one supported coordination action."""
 from datetime import datetime
+from hashlib import sha256
 
 from fastapi import HTTPException
 
@@ -88,17 +89,20 @@ def evidence_current(db, pid, evidence):
 
 def task_detail(db, pid, tid):
     task = scoped(db, "tasks", pid, tid)
+    task["revision"] = sha256(encode([task["draft"], task["evidence"]]).encode()).hexdigest()
     task["evidence_current"] = evidence_current(db, pid, task["evidence"])
     task["actions"] = rows(db, "SELECT * FROM actions WHERE profile_id=? AND task_id=? ORDER BY rowid", (pid, tid))
     return task
 
 
-def act(db, pid, tid, action, client_id):
+def act(db, pid, tid, action, client_id, expected_revision=None):
     task = task_detail(db, pid, tid)
     if any(a["event_type"] == action and a["client_action_id"] == client_id for a in task["actions"]):
         return task
     if task["state"] != "PROPOSED":
         raise HTTPException(409, "This action requires a proposed task")
+    if expected_revision and expected_revision != task["revision"]:
+        raise HTTPException(409, "The proposed request changed. Inspect the updated draft before approving.")
     if action == "APPROVED" and not task["evidence_current"]:
         raise HTTPException(409, "Patient evidence changed. Review the updated report before approving.")
     audit(db, pid, tid, action, "patient", client_id)

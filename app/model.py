@@ -20,7 +20,8 @@ Return one JSON object conforming exactly to the schema. No markdown or private 
 CHAT_PROMPT = """Read the current message and supplied longitudinal context. Extract only affirmative patient
 observations and routines explicitly reported in this message. Questions and negations do not establish symptoms.
 Copy a literal excerpt and literal frequency/time-window text, or use null. Assign a short canonical_key. Use the smallest excerpt that preserves the meaning, polarity and time qualifiers.
-For explicit corrections, reference the matching active patient memory ID and reuse its key.
+For explicit corrections, including a withdrawal, reference the matching active patient memory ID and reuse its key.
+Preserve the entire negation when a patient withdraws an earlier report.
 Do not supersede a clinical fact. Select reply intent and SOURCE IDs (not memory IDs) supporting a concise answer:
 recall for a supported question, care_status for a care task, unknown for missing information,
 recorded for new observations, acknowledge otherwise. For recall, compose an extractive answer:

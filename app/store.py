@@ -130,6 +130,8 @@ def add_memory(db, pid, source, kind, category, key, excerpt, value, supersedes=
     mid = mid or uid("mem")
     if supersedes:
         previous = scoped(db, "memory", pid, supersedes)
+        if not previous["observed_at"] <= source["occurred_at"] <= now(db):
+            raise HTTPException(422, "Correction must follow the original report and be visible at the current clock")
         if previous["source_type"] != "patient" or previous["status"] != "active" or previous["canonical_key"] != key:
             raise HTTPException(422, "Correction requires a matching active patient-reported memory")
         db.execute("UPDATE memory SET status='superseded' WHERE profile_id=? AND id=?", (pid, supersedes))
@@ -159,6 +161,6 @@ def insert_event(db, event, stable_id=None):
         db.execute("INSERT INTO plans VALUES (?,?,?,?,?,?,?,NULL)", (plan_id(pid, event.source_name, event.external_id, item.external_item_id), pid, sid, item.instruction,
                    item.action_type, item.due_date.isoformat(), encode(item.trigger_conditions)))
     if event.source_type == "ehr":
-        add_memory(db, pid, source, "clinical", event.event_type, sid, payload["text"], {})
+        add_memory(db, pid, source, "clinical", event.event_type, sid, payload["text"], {}, mid=f"mem_{sid}" if stable_id else None)
     db.execute("UPDATE profiles SET dirty=1 WHERE id=?", (pid,))
     return source, True

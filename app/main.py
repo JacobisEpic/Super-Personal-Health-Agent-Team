@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .fixtures import pollen
-from .domain import Action, Advance, Chat, Confirmation, Event, Reset, Review
+from .domain import Action, Advance, Approval, Chat, Confirmation, Event, Reset, Review
 from .model import LiveModel, MockModel
 from .service import Service
 from .store import PROFILES, connect, now, one, profile, rows, scoped
@@ -92,6 +92,14 @@ def create_app(path=None, provider=None, demo=None, interval=None):
             profile(db, pid)
             return rows(db, "SELECT * FROM messages WHERE profile_id=? ORDER BY rowid DESC LIMIT ?", (pid, limit))[::-1]
 
+    @app.get("/v1/profiles/{pid}/sources")
+    def sources(pid: str, source_type: Literal["ehr", "patient", "environment", "mock_provider"] | None = None,
+                limit: Limit = 40):
+        with connect(path) as db:
+            profile(db, pid)
+            return rows(db, """SELECT * FROM sources WHERE profile_id=? AND (? IS NULL OR source_type=?)
+                        ORDER BY occurred_at DESC,rowid DESC LIMIT ?""", (pid, source_type, source_type, limit))
+
     @app.get("/v1/profiles/{pid}/sources/{sid}")
     def source(pid: str, sid: str):
         with connect(path) as db:
@@ -149,8 +157,8 @@ def create_app(path=None, provider=None, demo=None, interval=None):
                     "SELECT id FROM tasks WHERE profile_id=? ORDER BY rowid DESC LIMIT ?", (pid, limit))]
 
     @app.post("/v1/profiles/{pid}/tasks/{tid}/approve")
-    def approve(pid: str, tid: str, body: Action):
-        return app.state.service.transition(pid, tid, "APPROVED", body.client_action_id)
+    def approve(pid: str, tid: str, body: Approval):
+        return app.state.service.transition(pid, tid, "APPROVED", body.client_action_id, body.expected_revision)
 
     @app.post("/v1/profiles/{pid}/tasks/{tid}/dismiss")
     def dismiss(pid: str, tid: str, body: Action):
