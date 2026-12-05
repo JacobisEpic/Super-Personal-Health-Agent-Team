@@ -108,7 +108,7 @@ HEALTH_OR_REQUEST = re.compile(
     r"\?|^\s*(what|how|when|which|who|did|does|do|is|are|was|has|have|can|could|tell|show|give|remind|check|book|schedule|print|list|share|send|read)\b|"
     r"\b(sick|ill|cough\w*|fever|pain\w*|hurt\w*|ache\w*|nause\w*|rash|asthma|medic\w*|pills?|dose\w*|prescri\w*|"
     r"diagnos\w*|symptom\w*|sleep\w*|slept|blood|pressure|heart|doctor|appointments?|records?|labs?|tests?|allerg\w*|"
-    r"breath\w*|tired|fatigue\w*|hospital\w*|insurance|health|condition\w*|weight|steps|discharge|summary|history|results?)\b", re.I)
+    r"breath\w*|tired|fatigue\w*|hospital\w*|insurance|health|condition\w*|weight|steps|discharge|summary|history|results?|please|arrang\w*|book\w*|schedul\w*|follow-?ups?|visits?)\b", re.I)
 
 
 def sensitive_mentions(actor, message):
