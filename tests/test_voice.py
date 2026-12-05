@@ -383,5 +383,19 @@ def test_live_agent_data_collection_is_mapped_and_parsed():
 def test_dial_reply_without_success_flag_is_ambiguous_and_unspoken_year_rolls_over():
     with pytest.raises(VoiceAmbiguous):
         client((200, {"conversation_id": "conv_1"})).start_call(REQUEST)
-    assert voice._day("January 5", REQUEST, True) == date(2027, 1, 5)
-    assert voice._day("January 5, 2026", REQUEST, False) == date(2026, 1, 5)
+    assert voice._day("January 5", REQUEST) == voice._day("January 5", REQUEST, {2027}) == date(2027, 1, 5)
+    assert voice._day("January 5, 2026", REQUEST) == date(2026, 1, 5)
+    # A year said on the call is used, never replaced by the next occurrence; two different years are not guessed.
+    assert voice._day("December 7", REQUEST, {2027}) == date(2027, 12, 7)
+    assert voice._day("December 7", REQUEST, {2026, 2027}) is None
+    assert voice._day("2024-12-07", REQUEST) == date(2026, 12, 7) and voice._day("2024-12-07", REQUEST, {2024}) == date(2024, 12, 7)
+
+
+def test_a_spoken_year_that_differs_from_the_request_is_not_confirmed():
+    live = dict(scheduling_status="scheduled", confirmed_date="December 7", confirmed_time="9:30 AM", confirmed_provider="Dr. Morgan")
+    turns = [{"role": "agent", "message": "Can you confirm that?"},
+             {"role": "user", "message": "Yes, confirmed for December 7th, 2027 at 9:30."}]
+    outcome = evaluate(conversation(transcript=turns, analysis={"call_successful": "success",
+                                                                "data_collection_results": collection(**live)}),
+                       REQUEST, STARTED, "agent_star")
+    assert outcome.status == "review_required" and "date_outside_authorized_range" in outcome.reasons

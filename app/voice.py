@@ -356,9 +356,12 @@ MONTHS = {m: i for i, m in enumerate(("january", "february", "march", "april", "
                                       "october", "november", "december"), 1)}
 
 
-def _day(value, request, year_spoken):
-    """A collected date. Unless a year was said on the call, the analysis model's year is its own assumption, so a
-    date outside the authorized range is read as the next occurrence of that month and day."""
+def _day(value, request, years=()):
+    """A collected date. `years` are the years said on the call. A collected date without a year takes the one year
+    that was said; with none said, the analysis model's year is its own assumption, so a date outside the authorized
+    range is read as the next occurrence of that month and day. Several different spoken years are not guessed."""
+    years = set(years)
+    year_spoken = bool(years)
     text = _text(value)
     if not text:
         return None
@@ -369,9 +372,11 @@ def _day(value, request, year_spoken):
         month = found and next((n for m, n in MONTHS.items() if m.startswith(found[1].lower()) and len(found[1]) >= 3), None)
         if not month:
             return None
-        year_spoken = bool(found[3])
+        if not found[3] and len(years) > 1:
+            return None
+        year_spoken = bool(found[3] or years)
         try:
-            day = date(int(found[3] or request.current_date.year), month, int(found[2]))
+            day = date(int(found[3] or next(iter(years), request.current_date.year)), month, int(found[2]))
         except ValueError:
             return None
     if not year_spoken and not request.earliest_date <= day <= request.latest_date:
@@ -502,7 +507,7 @@ def evaluate(conversation, request, started, agent_id=None):
         return AppointmentOutcome(status="not_confirmed" if confirmed is False else "review_required", reasons=reasons, **base)
 
     reasons = []
-    day = _day(data.get("appointment_date"), request, any(re.search(r"\b20\d\d\b", t.message) for t in turns))
+    day = _day(data.get("appointment_date"), request, {int(y) for t in turns for y in re.findall(r"\b20\d\d\b", t.message)})
     if not day:
         reasons.append("invalid_or_missing_date")
     at = _clock(data.get("appointment_time"))
