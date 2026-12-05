@@ -32,6 +32,7 @@ The console acts as simulated household members (`app/access.py`). Sarah (Accoun
 - Caregiving: act as Sarah, select Ruth, ask "How did Mom sleep last night?" for an Oura Ring–attributed answer.
 - Restricted access: act as Emma, ask "How is Mom's asthma doing?". The request is refused before any retrieval or model call.
 - Wearables: synthetic Oura Ring and Apple Watch observations arrive through `POST /v1/events` as `source_type: wearable`.
+
 See the [presenter runbook](DEMO.md).
 
 ## Configure the model and clock
