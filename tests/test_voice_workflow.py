@@ -194,3 +194,15 @@ def test_unfinished_call_times_out_to_follow_up(c, api):
     c.app.state.service.voice.poll_timeout = 0
     after = tick(c)
     assert after["state"] == "REQUESTED" and after["voice"]["reasons"] == ["poll_timeout"]
+
+
+def test_changed_time_already_booked_goes_to_follow_up(c, api):
+    task = prepared(c)
+    approve(c, task).raise_for_status()
+    api.finish({**APPROVED, "appointment_date": "2026-04-20", "appointment_time": "08:30"})
+    waiting = tick(c)
+    c.post("/v1/demo/slots/slot_rv_3/unavailable", headers=MAYA).raise_for_status()
+    body = {"client_action_id": "renew", "proposed_at": waiting["voice"]["proposed_at"]}
+    after = c.post(f"{B}/tasks/{task['id']}/voice/approve", headers=MAYA, json=body).json()
+    assert after["state"] == "REQUESTED" and after["voice"]["state"] == "follow_up" and not saved(c)
+    assert c.get(f"{B}/tasks/{task['id']}/request", headers=MAYA).json()["request"]["slot_id"] == "slot_rv_2"
