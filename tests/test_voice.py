@@ -131,6 +131,8 @@ def test_authentication_failure(status):
     ((429, {"detail": "rate limited"}), VoiceProviderError),
     ((200, {"success": False, "message": "Twilio rejected number"}), VoiceProviderError),
     ((200, {"success": True, "message": "ok"}), VoiceAmbiguous),
+    ((200, None), VoiceAmbiguous),
+    ((200, "<html>gateway</html>"), VoiceAmbiguous),
     ((502, None), VoiceAmbiguous),
     (URLError(ConnectionRefusedError()), VoiceProviderError),
 ])

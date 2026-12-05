@@ -258,7 +258,9 @@ class VoiceClient:
             raise VoiceAuthError(f"ElevenLabs rejected the credentials (HTTP {status}). {_detail(body)}".strip())
         if status >= 500:
             raise VoiceAmbiguous(f"ElevenLabs returned HTTP {status}; a call may have started. Check before retrying.")
-        if status != 200 or not isinstance(body, dict):
+        if status == 200 and not isinstance(body, dict):
+            raise VoiceAmbiguous("ElevenLabs accepted the request but the response was unreadable; check before retrying.")
+        if status != 200:
             raise VoiceProviderError(f"ElevenLabs returned HTTP {status}. {_detail(body)}".strip())
         if body.get("success") is not True:
             raise VoiceProviderError("ElevenLabs did not start the call: " + (str(body.get("message") or "no reason given"))[:300])
