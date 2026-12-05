@@ -227,7 +227,7 @@ def test_unconfirmed_offer():
     negated = TRANSCRIPT[:3] + [{"role": "user", "time_in_call_secs": 9, "message": "Sorry, I can't confirm that yet."}]
     assert outcome(data=GOOD, transcript=negated).status == "review_required"
     for promise in ("I'll call you back to confirm.", "Booked tentatively, we will confirm tomorrow.",
-                    "We'll follow up and confirm the time."):
+                    "We'll follow up and confirm the time.", "I'll follow up with Dr. Morgan to confirm Monday at 9:30."):
         deferred = TRANSCRIPT[:3] + [{"role": "user", "time_in_call_secs": 9, "message": promise}]
         assert outcome(data=GOOD, transcript=deferred).reasons == ["no_explicit_receptionist_confirmation"]
     reminder = TRANSCRIPT[:3] + [{"role": "user", "time_in_call_secs": 9,

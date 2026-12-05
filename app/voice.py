@@ -37,8 +37,10 @@ ZONE_ALIASES = {"est": "America/New_York", "edt": "America/New_York", "et": "Ame
 CONFIRMS = re.compile(r"\b(confirm(ed|ing)?|booked|scheduled|all set|you're set|you are set|got (you|him|her|them) down|"
                       r"put (you|him|her|them) down|see (you|him|her|them)|reserved)\b", re.I)
 NEGATES = re.compile(r"\b(not|no|can't|cannot|couldn't|unable|won't|unfortunately)\b|n't\b", re.I)
-DEFERS = re.compile(r"\b(call (you |him |her |them )?back|get back to (you|him|her|them)|(will|'ll|need to|have to) confirm|"
-                    r"let (you|him|her|them) know|follow up (to|and) confirm|tentative(ly)?|pencil(ed|led)? (you|him|her|them) in)\b", re.I)
+# A future-tense "confirm" in the same sentence ("I'll follow up with Dr. Morgan to confirm") is a promise, not a booking.
+DEFERS = re.compile(r"\b(call (you |him |her |them )?back|get back to (you|him|her|them)|let (you|him|her|them) know|"
+                    r"tentative(ly)?|pencil(ed|led)? (you|him|her|them) in)\b|"
+                    r"(\b(will|going to|need to|have to|must)\b|'ll\b)(\b(dr|mr|mrs|ms)\.|[^.?!])*\bconfirm\b", re.I)
 
 
 class VoiceError(Exception):
