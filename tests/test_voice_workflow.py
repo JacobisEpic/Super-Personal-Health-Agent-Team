@@ -86,7 +86,7 @@ def test_approval_calls_once_and_worker_records_the_confirmed_appointment(c, api
     assert called["state"] == "REQUESTED" and called["voice"]["state"] == "pending" and called["voice"]["conversation_id"] == "conv_9"
     variables = api.sent["conversation_initiation_client_data"]["dynamic_variables"]
     assert api.sent["to_number"] == "+15550001234" and variables["provider_name"] == "Dr. Elena Rivera"
-    assert variables["preferred_window"] == "Friday, April 17 at 9:00 AM" and variables["current_date"] == "April 14, 2026"
+    assert variables["preferred_window"] == variables["scheduling_preferences"] == "Friday, April 17 at 9:00 AM, 2026" and variables["current_date"] == "April 14, 2026"
     assert "SYN-RP-48213" not in str(api.sent) and any("calling the office now at +1" in t for t in texts(c))
     requested = next(a for a in called["actions"] if a["event_type"] == "REQUESTED")
     assert requested["actor"] == "voice call" and requested["payload"]["conversation_id"] == "conv_9"

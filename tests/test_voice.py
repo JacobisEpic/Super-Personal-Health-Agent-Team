@@ -1,6 +1,6 @@
 """Transport-level tests with stubbed HTTP. No test places a real call or touches the network."""
 import socket
-from datetime import date
+from datetime import date, time
 from urllib.error import URLError
 
 import pytest
@@ -117,12 +117,13 @@ def test_outbound_request_construction():
     assert body["conversation_initiation_client_data"]["dynamic_variables"] == {
         "patient_name": "Raj Patel", "provider_name": "Dr. Morgan", "appointment_reason": "Routine clinician-requested follow-up",
         "preferred_window": "Weekday mornings", "caregiver_name": "Maya Patel", "current_date": "December 5, 2026",
-        "timezone": "America/New_York"}
+        "timezone": "America/New_York", "scheduling_preferences": "Weekday mornings"}
 
 
 def test_exact_dynamic_variable_names():
     assert tuple(REQUEST.dynamic_variables()) == voice.DYNAMIC_VARIABLES == (
-        "patient_name", "provider_name", "appointment_reason", "preferred_window", "caregiver_name", "current_date", "timezone")
+        "patient_name", "provider_name", "appointment_reason", "preferred_window", "caregiver_name", "current_date", "timezone",
+        "scheduling_preferences")
 
 
 def test_destination_allowlisting():
@@ -236,7 +237,7 @@ def test_unconfirmed_offer():
 
 
 @pytest.mark.parametrize("field,value,reason", [
-    ("appointment_date", None, "invalid_or_missing_date"), ("appointment_date", "Dec 7", "invalid_or_missing_date"),
+    ("appointment_date", None, "invalid_or_missing_date"), ("appointment_date", "next Monday", "invalid_or_missing_date"),
     ("appointment_time", "", "invalid_or_missing_time"), ("appointment_time", "25:00", "invalid_or_missing_time"),
     ("appointment_timezone", "Mars/Base", "invalid_or_missing_timezone"),
     ("appointment_confirmed", None, "appointment_confirmed_missing"),
@@ -363,3 +364,17 @@ def test_demo_page_refuses_a_call_already_placed_by_the_smoke_test(tmp_path):
     with TestClient(app) as http:
         assert http.post("/api/call", json={"acknowledged_real_call": True}).status_code == 409
     assert c.transport.calls == []
+
+
+def test_live_agent_data_collection_is_mapped_and_parsed():
+    """The configured STAR agent collects scheduling_status / confirmed_* and no timezone or year."""
+    live = dict(scheduling_status="scheduled", confirmed_date="2024-12-07", confirmed_time="9:30 AM",
+                confirmed_provider="Dr. Morgan", clinic_notes="none")
+    outcome = evaluate(conversation(analysis={"call_successful": "success", "data_collection_results": collection(**live)}),
+                       REQUEST, STARTED, "agent_star")
+    assert outcome.status == "confirmed" and str(outcome.appointment_at) == "2026-12-07 09:30:00-05:00"
+    for status, expected in [("need_to_call_back", "not_confirmed"), ("no_availability", "not_confirmed")]:
+        refused = evaluate(conversation(analysis={"data_collection_results": collection(**{**live, "scheduling_status": status})}),
+                           REQUEST, STARTED, "agent_star")
+        assert refused.status == expected and status in refused.reasons
+    assert voice._clock("14:05") == time(14, 5) and voice._clock("12 p.m.") == time(12) and voice._clock("9") is None

@@ -27,7 +27,7 @@ API_BASE = "https://api.elevenlabs.io"
 OUTBOUND_PATH = "/v1/convai/twilio/outbound-call"
 CONVERSATION_PATH = "/v1/convai/conversations/{}"
 DYNAMIC_VARIABLES = ("patient_name", "provider_name", "appointment_reason", "preferred_window",
-                     "caregiver_name", "current_date", "timezone")
+                     "caregiver_name", "current_date", "timezone", "scheduling_preferences")
 E164 = re.compile(r"^\+[1-9]\d{7,14}$")
 ZONE_ALIASES = {"est": "America/New_York", "edt": "America/New_York", "et": "America/New_York", "eastern": "America/New_York",
                 "cst": "America/Chicago", "cdt": "America/Chicago", "ct": "America/Chicago", "central": "America/Chicago",
@@ -149,7 +149,9 @@ class AppointmentRequest(Strict):
         d = self.current_date
         return {"patient_name": self.patient_name, "provider_name": self.provider_name,
                 "appointment_reason": self.appointment_reason, "preferred_window": self.preferred_window,
-                "caregiver_name": self.caregiver_name, "current_date": f"{d:%B} {d.day}, {d.year}", "timezone": self.timezone}
+                "caregiver_name": self.caregiver_name, "current_date": f"{d:%B} {d.day}, {d.year}", "timezone": self.timezone,
+                # The configured STAR agent's prompt reads the preference under this name.
+                "scheduling_preferences": self.preferred_window}
 
 
 def demo_request(today=None):
@@ -198,6 +200,8 @@ class AppointmentOutcome(Strict):
     transcript_summary: str | None = None
     transcript: list[TranscriptTurn] = Field(default_factory=list)
     data_collection: dict = Field(default_factory=dict)
+    call_started_unix: float | None = None
+    call_duration_secs: float | None = None
 
     @property
     def appointment_at(self):
@@ -331,9 +335,66 @@ def analysis_ready(conversation):
 
 
 def collected(analysis):
-    """Flatten data_collection_results {id: {value, rationale}} to {id: value}."""
+    """Flatten data_collection_results {id: {value, rationale}} to {id: value}, in this adapter's field names.
+
+    The live STAR agent collects `scheduling_status`, `confirmed_date`, `confirmed_time`, `confirmed_provider` and
+    `clinic_notes`; those are mapped onto the names `evaluate` reads. It collects no timezone or reference."""
     results = (analysis or {}).get("data_collection_results") or {}
-    return {k: (v.get("value") if isinstance(v, dict) else None) for k, v in results.items()}
+    data = {k: (v.get("value") if isinstance(v, dict) else None) for k, v in results.items()}
+    if "scheduling_status" in data and "appointment_confirmed" not in data:
+        status = (_text(data["scheduling_status"]) or "").lower()
+        data.update(appointment_confirmed=(status == "scheduled") if status else None,
+                    appointment_date=data.get("confirmed_date"), appointment_time=data.get("confirmed_time"),
+                    provider_name=data.get("confirmed_provider"),
+                    failure_reason=status if status and status != "scheduled" else None)
+    return data
+
+
+MONTHS = {m: i for i, m in enumerate(("january", "february", "march", "april", "may", "june", "july", "august", "september",
+                                      "october", "november", "december"), 1)}
+
+
+def _day(value, request, year_spoken):
+    """A collected date. Unless a year was said on the call, the analysis model's year is its own assumption, so a
+    date outside the authorized range is read as the next occurrence of that month and day."""
+    text = _text(value)
+    if not text:
+        return None
+    try:
+        day = date.fromisoformat(text)
+    except ValueError:
+        found = re.search(r"([A-Za-z]+)\.? (\d{1,2})(?:st|nd|rd|th)?(?:,? (\d{4}))?", text)
+        month = found and next((n for m, n in MONTHS.items() if m.startswith(found[1].lower()) and len(found[1]) >= 3), None)
+        if not month:
+            return None
+        year_spoken = year_spoken or bool(found[3])
+        try:
+            day = date(int(found[3] or request.current_date.year), month, int(found[2]))
+        except ValueError:
+            return None
+    if not year_spoken and not request.earliest_date <= day <= request.latest_date:
+        for year in (request.current_date.year, request.current_date.year + 1):
+            try:
+                moved = day.replace(year=year)
+            except ValueError:
+                continue
+            if moved >= request.current_date:
+                return moved
+    return day
+
+
+def _clock(value):
+    """24-hour HH:MM, or a 12-hour time such as "9:00 AM" or "9 a.m."."""
+    text = (_text(value) or "").lower().replace(".", "")
+    found = re.fullmatch(r"(\d{1,2})(?::(\d{2}))?(?::\d{2})?\s*(am|pm|a m|p m)?", text)
+    if not found or not (found[2] or found[3]):
+        return None
+    hour, minute = int(found[1]), int(found[2] or 0)
+    if found[3]:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if found[3].startswith("p") else 0)
+    return time(hour, minute) if hour < 24 and minute < 60 else None
 
 
 def _text(value):
@@ -341,6 +402,10 @@ def _text(value):
         return None
     text = str(value).strip()
     return text if text and text.lower() not in {"null", "none", "n/a", "unknown"} else None
+
+
+def _number(value):
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 def _flag(value):
@@ -404,7 +469,9 @@ def evaluate(conversation, request, started, agent_id=None):
                 provider_name=request.provider_name, conversation_status=str(conversation.get("status")),
                 call_successful=analysis.get("call_successful"), call_result=phone.get("call_result"),
                 termination_reason=_text(metadata.get("termination_reason")) or _text(error.get("message")),
-                transcript_summary=analysis.get("transcript_summary"), transcript=turns, data_collection=data)
+                transcript_summary=analysis.get("transcript_summary"), transcript=turns, data_collection=data,
+                call_started_unix=_number(metadata.get("start_time_unix_secs")),
+                call_duration_secs=_number(metadata.get("call_duration_secs")))
 
     ownership = []
     if conversation.get("conversation_id") != started.conversation_id:
@@ -433,17 +500,14 @@ def evaluate(conversation, request, started, agent_id=None):
         return AppointmentOutcome(status="not_confirmed" if confirmed is False else "review_required", reasons=reasons, **base)
 
     reasons = []
-    try:
-        day = date.fromisoformat(str(data.get("appointment_date")).strip())
-    except ValueError:
-        day = None
+    day = _day(data.get("appointment_date"), request, any(re.search(r"\b20\d\d\b", t.message) for t in turns))
+    if not day:
         reasons.append("invalid_or_missing_date")
-    try:
-        at = datetime.strptime(str(data.get("appointment_time")).strip(), "%H:%M").time()
-    except ValueError:
-        at = None
+    at = _clock(data.get("appointment_time"))
+    if not at:
         reasons.append("invalid_or_missing_time")
-    zone = _zone(data.get("appointment_timezone"))
+    # An agent that collects no timezone is calling a local office: the request's zone applies.
+    zone = _zone(data.get("appointment_timezone")) if "appointment_timezone" in data else request.timezone
     if not zone:
         reasons.append("invalid_or_missing_timezone")
     elif zone != request.timezone:

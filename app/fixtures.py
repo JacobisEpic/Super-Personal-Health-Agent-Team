@@ -3,7 +3,9 @@ from datetime import UTC, datetime, timedelta
 from .access import MEMBERS
 from .coordination import seed_directory
 from .domain import Event
-from .store import MORNING, START, add_memory, encode, insert_event, one, utc
+import re
+
+from .store import MORNING, START, ZONE, add_memory, calendar_offset, encode, insert_event, one, real_offset, shift, utc
 
 PROFILE_DATA = [(pid, member["display_name"], member["household_id"]) for pid, member in MEMBERS.items()]
 
@@ -11,6 +13,20 @@ PROFILE_DATA = [(pid, member["display_name"], member["household_id"]) for pid, m
 def fixture(pid, sid, source, name, kind, when, text, **payload):
     return Event(schema_version=1, profile_id=pid, source_type=source, source_name=name,
                  external_id=sid, event_type=kind, occurred_at=when, payload={"text": text, **payload})
+
+
+def moved(event, days):
+    """The same fictional record with its dates moved onto the real calendar."""
+    if not days:
+        return event
+    def spoken(match):
+        day = datetime(event.occurred_at.year, 4, int(match[1])) + timedelta(days=days)
+        return f"{day:%B} {day.day}"
+    payload = event.payload.model_copy(update={
+        "text": re.sub(r"April (\d{1,2})", spoken, event.payload.text),
+        "care_plan_items": [i.model_copy(update={"due_date": i.due_date + timedelta(days=days)}) for i in event.payload.care_plan_items],
+        "appointment_at": event.payload.appointment_at and datetime.fromisoformat(shift(event.payload.appointment_at.isoformat(), days))})
+    return event.model_copy(update={"occurred_at": datetime.fromisoformat(shift(event.occurred_at.isoformat(), days)), "payload": payload})
 
 
 def pollen(pid, when):
@@ -27,19 +43,21 @@ def morning_environment(db, when):
     return injected
 
 
-def seed(db, variant="main", demo=True, only=None):
+def seed(db, variant="main", demo=True, only=None, calendar="fixed"):
     """Reset the whole owned store, or with `only`, add just those missing members and their fixtures."""
     # Called only for an owned store. Foreign keys keep the reset ordered and transactional.
     if only is None:
-        for table in ("voice_calls", "requests", "tool_calls", "slots", "providers", "actions", "tasks", "insights", "runs", "messages", "memory", "plans", "sources", "profiles", "settings"):
+        for table in ("calendar", "voice_calls", "requests", "tool_calls", "slots", "providers", "actions", "tasks", "insights", "runs", "messages", "memory", "plans", "sources", "profiles", "settings"):
             db.execute(f"DELETE FROM {table}")
-        db.execute("INSERT INTO settings VALUES (1,?,?,?)", (START, variant, "demo" if demo else "wall"))
+        db.execute("INSERT INTO calendar VALUES (1,?)", (real_offset() if demo and calendar == "real" else 0,))
+        db.execute("INSERT INTO settings VALUES (1,?,?,?)", (shift(START, calendar_offset(db)), variant, "demo" if demo else "wall"))
         seed_directory(db)
+    days = calendar_offset(db)
     members = set(only or (pid for pid, _, _ in PROFILE_DATA))
     for pid, name, home in PROFILE_DATA:
         if pid not in members:
             continue
-        next_review = MORNING if demo else (datetime.now(UTC) + timedelta(minutes=1)).isoformat()
+        next_review = shift(MORNING, days) if demo else (datetime.now(UTC) + timedelta(minutes=1)).isoformat()
         db.execute("INSERT INTO profiles VALUES (?,?,?,?,?,?,0)", (pid, home, name, "America/New_York",
                    "New York", next_review))
     events = [
@@ -79,7 +97,7 @@ def seed(db, variant="main", demo=True, only=None):
                       instruction="Arrange follow-up within 7 calendar days.", due_date="2026-04-15",
                       trigger_conditions=["nighttime symptoms return"])]))
     for event in (e for e in events if e.profile_id in members):
-        insert_event(db, event, event.external_id)
+        insert_event(db, moved(event, days), event.external_id)
     for pid, sid, text in [("sarah", "msg_a_run", "I've started running outside most mornings lately."),
                            ("daniel", "msg_b_read", "I read a book every evening before bed."),
                            ("emma", "msg_c_soccer", "I play soccer after school on Tuesdays."),
@@ -89,7 +107,7 @@ def seed(db, variant="main", demo=True, only=None):
                            ("leo", "msg_l_chess", "I go to chess club on Thursdays.")]:
         if pid not in members:
             continue
-        ev = fixture(pid, sid, "patient", "Patient conversation", "patient_observation", "2026-04-11T18:00:00-04:00", text)
+        ev = moved(fixture(pid, sid, "patient", "Patient conversation", "patient_observation", "2026-04-11T18:00:00-04:00", text), days)
         source, _ = insert_event(db, ev, sid)
         mid = add_memory(db, pid, source, "semantic", "routine", "regular_activity", text, {"extraction": "seeded"}, mid="mem_"+sid)
         db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,?)",
@@ -99,7 +117,7 @@ def seed(db, variant="main", demo=True, only=None):
         ev = fixture("sarah", "provider_a_existing", "mock_provider", "Simulated scheduling desk", "provider_confirmation",
                      START, "Appointment confirmed for April 15 at 10:30 Eastern.", plan_item_id=plan["id"],
                      appointment_at="2026-04-15T10:30:00-04:00")
-        record, _ = insert_event(db, ev, ev.external_id)
+        record, _ = insert_event(db, moved(ev, days), ev.external_id)
         db.execute("UPDATE plans SET resolution_event_id=? WHERE profile_id=? AND id=?", (record["id"], "sarah", plan["id"]))
     db.execute(f"UPDATE profiles SET dirty=0 WHERE id IN ({','.join('?' * len(members))})", tuple(members))
 
@@ -118,6 +136,6 @@ UPSTREAM = [
 ]
 
 
-def upstream_due(clock):
+def upstream_due(clock, days=0):
     """Synthetic upstream records whose timestamp is at or before the current clock."""
-    return [e for e in UPSTREAM if utc(e.occurred_at) <= clock]
+    return [e for e in (moved(e, days) for e in UPSTREAM) if utc(e.occurred_at) <= clock]

@@ -15,9 +15,9 @@ from .domain import ChatOutput, ReviewOutput
 from .coordination import coordinate, label, seed_directory
 from .fixtures import fixture, morning_environment, seed, upstream_due
 from .model import ModelFailure, correction
-from .store import (MORNING, PROFILES, add_memory, connect, encode, initialize, insert_event, now,
-                    one, plan_id, profile, scoped, uid, utc, utcnow)
-from .voice_transport import decide
+from .store import (MORNING, PROFILES, add_memory, calendar_offset, connect, encode, initialize, insert_event, now,
+                    one, plan_id, profile, scoped, shift, uid, utc, utcnow)
+from .voice_transport import decide, evidence as voice_evidence
 from .workflow import EvidenceError, act, apply_confirmation, propose, task_detail
 
 URGENT = re.compile(r"\b(can(?:not|'t|’t) breathe|struggling to breathe|gasping for (?:air|breath)|"
@@ -29,14 +29,14 @@ SAFETY_REPLY = "If you are having severe trouble breathing or another medical em
 
 
 class Service:
-    def __init__(self, path, model, demo=True, voice=None):
-        self.path, self.model, self.demo, self.voice = path, model, demo, voice
+    def __init__(self, path, model, demo=True, voice=None, calendar="fixed"):
+        self.path, self.model, self.demo, self.voice, self.calendar = path, model, demo, voice, calendar
         self.locks = {pid: RLock() for pid in PROFILES}
         initialize(path)
         with connect(path) as db:
             state = one(db, "SELECT * FROM settings")
             if not state:
-                seed(db, demo=demo)
+                seed(db, demo=demo, calendar=calendar)
             elif (state["mode"] == "demo") != demo:
                 raise RuntimeError("Demo and wall-clock modes require separate databases")
             else:
@@ -63,7 +63,7 @@ class Service:
         with self.household(), connect(self.path) as db:
             if not self.demo or db.execute("PRAGMA application_id").fetchone()[0] != 1129270868:
                 raise HTTPException(409, "Reset requires an owned synthetic demo database")
-            seed(db, variant)
+            seed(db, variant, calendar=self.calendar)
             return {"status": "reset", "profile_ids": list(PROFILES), "clock": now(db), "variant": variant}
 
     def ingest(self, event):
@@ -257,8 +257,8 @@ class Service:
     def sync(self, review=False):
         """Pull due records from the synthetic upstream feed. Replays are no-ops, so this is safe to repeat."""
         with connect(self.path) as db:
-            clock = now(db)
-        created = [(e.profile_id, r["event_id"]) for e in upstream_due(clock) if (r := self.ingest(e))["created"]]
+            clock, days = now(db), calendar_offset(db)
+        created = [(e.profile_id, r["event_id"]) for e in upstream_due(clock, days) if (r := self.ingest(e))["created"]]
         runs = [self.review(pid, "event", "sync") for pid in dict.fromkeys(p for p, _ in created)] if review else []
         return {"clock": clock, "created": [{"profile_id": p, "event_id": i} for p, i in created], "runs": runs}
 
@@ -294,9 +294,10 @@ class Service:
         with self.household():
             with connect(self.path) as db:
                 state = one(db, "SELECT * FROM settings")
-                when = max(MORNING, state["clock"])
+                morning = shift(MORNING, calendar_offset(db))
+                when = max(morning, state["clock"])
                 db.execute("UPDATE settings SET clock=?", (when,))
-                injected = morning_environment(db, MORNING) if state["variant"] != "no_pollen" else []
+                injected = morning_environment(db, morning) if state["variant"] != "no_pollen" else []
             return {"clock": when, "injected_event_ids": injected, "runs": self.tick("demo_clock")}
 
     def transition(self, pid, tid, action, client_id, expected_revision=None, actor=None, transport="simulated"):
@@ -306,6 +307,11 @@ class Service:
     def voice_decision(self, pid, tid, actor, client_id, proposed_at=None):
         with self.household(), connect(self.path) as db:
             return decide(db, pid, tid, actor, client_id, proposed_at)
+
+    def voice_evidence(self, pid, tid):
+        with connect(self.path) as db:
+            scoped(db, "tasks", pid, tid)
+            return voice_evidence(db, pid, tid)
 
     def confirm(self, body):
         pid, tid = body.profile_id, body.task_id

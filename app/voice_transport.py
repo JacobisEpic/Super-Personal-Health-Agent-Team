@@ -13,7 +13,7 @@ from fastapi import HTTPException
 
 from .coordination import PROVIDERS, label
 from .fixtures import fixture
-from .store import connect, encode, now, one, profile, rows, uid, utcnow
+from .store import calendar_offset, connect, encode, now, one, profile, rows, uid, utcnow
 from .voice import (AppointmentRequest, CallLedger, CallStarted, VoiceAmbiguous, VoiceClient, VoiceConfig, VoiceDuplicate,
                     VoiceError, analysis_ready, evaluate, mask, place_call)
 from .store import insert_event
@@ -42,9 +42,13 @@ class VoiceTransport:
         """Only what the approved, consented `shared` request already contains is spoken on the call."""
         shared, zone = request["shared"], profile(db, pid)["timezone"]
         today = datetime.fromisoformat(now(db)).astimezone(ZoneInfo(zone)).date()
+        if calendar_offset(db):
+            # The fictional timeline is on the real calendar, so the receptionist hears today's real date.
+            today = min(today, datetime.now(ZoneInfo(zone)).date())
+        at = datetime.fromisoformat(request["starts_at"]).astimezone(ZoneInfo(zone))
         return AppointmentRequest(
             patient_name=shared["patient"][:80], provider_name=PROVIDERS[request["provider_id"]]["name"],
-            appointment_reason=shared["reason"][:200], preferred_window=shared["appointment"],
+            appointment_reason=shared["reason"][:200], preferred_window=f'{shared["appointment"]}, {at.year}',
             caregiver_name=shared["requested_by"][:80], timezone=zone, current_date=today, earliest_date=today,
             latest_date=today + timedelta(days=365), weekdays_only=False, earliest_time=time(0), latest_time=time(23, 59))
 
@@ -68,7 +72,7 @@ class VoiceTransport:
             raise HTTPException(502, f"The phone call could not be started ({exc.code}: {str(exc)[:200]}). Nothing was "
                                      "submitted. Try again, or approve the simulated request instead.") from exc
         when = utcnow()
-        db.execute("INSERT INTO voice_calls VALUES (?,?,?,?,?,?,?,NULL,?,NULL,?,?)",
+        db.execute("INSERT INTO voice_calls VALUES (?,?,?,?,?,?,?,NULL,?,NULL,?,?,'initiated')",
                    (tid, pid, state, conversation_id, call_sid, call_request.model_dump_json(), request["starts_at"],
                     encode(reasons), when, when))
         message = (f"I'm calling the office now at {mask(self.config.to_number)} to request {request['shared']['appointment']}. "
@@ -85,6 +89,10 @@ class VoiceTransport:
             outcome, reasons = None, None
             try:
                 conversation = self.client.get_conversation(call["conversation_id"])
+                phase = str(conversation.get("status"))[:40]
+                if phase != call["phase"]:
+                    with connect(service.path) as db:
+                        db.execute("UPDATE voice_calls SET phase=? WHERE task_id=? AND state='pending'", (phase, call["task_id"]))
                 if conversation.get("status") == "failed" or (conversation.get("status") == "done" and analysis_ready(conversation)):
                     outcome = evaluate(conversation, AppointmentRequest.model_validate(call["call_request"]),
                                        CallStarted(conversation_id=call["conversation_id"], call_sid=call["call_sid"]),
@@ -98,6 +106,23 @@ class VoiceTransport:
                 reasons = ["poll_timeout"]
             with service.household(), connect(service.path) as db:
                 settle(db, call["profile_id"], call["task_id"], outcome, reasons)
+
+
+def evidence(db, pid, tid):
+    """What the call actually returned, for progressive disclosure: transcript, collected data, validation, timings."""
+    call = one(db, "SELECT * FROM voice_calls WHERE profile_id=? AND task_id=?", (pid, tid))
+    if not call:
+        raise HTTPException(404, "No phone call was placed for this request")
+    outcome = call["outcome"] or {}
+    timings = {"approved_and_dialed_at": call["started_at"], "result_recorded_at": call["updated_at"] if call["state"] != "pending" else None,
+               "call_duration_secs": outcome.get("call_duration_secs"), "total_secs": None, "post_call_processing_secs": None}
+    if call["state"] != "pending":
+        done = datetime.fromisoformat(call["updated_at"])
+        timings["total_secs"] = round((done - datetime.fromisoformat(call["started_at"])).total_seconds(), 1)
+        if outcome.get("call_started_unix") and outcome.get("call_duration_secs") is not None:
+            timings["post_call_processing_secs"] = round(done.timestamp() - outcome["call_started_unix"] - outcome["call_duration_secs"], 1)
+    return {**{k: call[k] for k in ("state", "phase", "conversation_id", "call_sid", "approved_at", "proposed_at", "reasons")},
+            "request": call["call_request"], "outcome": outcome, "timings": timings}
 
 
 def set_state(db, tid, state, reasons=(), proposed_at=None, outcome=None):
@@ -121,7 +146,7 @@ def settle(db, pid, tid, outcome, reasons=None):
         return set_state(db, tid, "superseded", ["task_no_longer_requested"])
     if outcome is None:
         return follow_up(db, pid, tid, reasons, text="I could not retrieve the result of the call")
-    summary = outcome.model_dump(mode="json", exclude={"transcript", "data_collection"})
+    summary = outcome.model_dump(mode="json")
     if outcome.status != "confirmed":
         return follow_up(db, pid, tid, outcome.reasons or [outcome.status], summary)
     proposed = outcome.appointment_at

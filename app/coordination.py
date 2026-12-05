@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 
 from .access import MEMBERS, relationship
-from .store import encode, now, one, rows, scoped, uid
+from .store import calendar_offset, encode, now, one, rows, scoped, shift, uid
 
 ZONE = ZoneInfo("America/New_York")
 PROVIDERS = {
@@ -35,7 +35,8 @@ READ_TOOLS = ("get_primary_care_provider", "get_insurance_coverage", "check_elig
 
 def seed_directory(db):
     db.executemany("INSERT INTO providers VALUES (?, 'online')", [(p,) for p in PROVIDERS])
-    db.executemany("INSERT INTO slots VALUES (?,?,?,'open')", SLOTS)
+    days = calendar_offset(db)
+    db.executemany("INSERT INTO slots VALUES (?,?,?,'open')", [(sid, provider, shift(at, days)) for sid, provider, at in SLOTS])
 
 
 def label(when):
@@ -77,7 +78,7 @@ def check_eligibility(db, pid, on_date):
     plan = COVERAGE.get(pid)
     if not plan:
         return {"status": "unknown", "reason": "No insurance information on file", "simulated": True}
-    active = on_date <= plan["coverage_end"]
+    active = on_date <= shift(plan["coverage_end"], calendar_offset(db))
     return {"status": "active" if active else "inactive", "as_of": on_date, "simulated": True}
 
 

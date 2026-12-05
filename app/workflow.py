@@ -113,9 +113,24 @@ def task_detail(db, pid, tid):
     task["coordinated"] = bool(one(db, "SELECT id FROM tool_calls WHERE profile_id=? AND task_id=? LIMIT 1", (pid, tid)))
     task["requires_slot"] = task["action_type"] == "arrange_followup" and pid in PCP
     call = one(db, "SELECT * FROM voice_calls WHERE profile_id=? AND task_id=?", (pid, tid))
-    task["voice"] = call and {**{k: call[k] for k in ("state", "conversation_id", "approved_at", "proposed_at", "reasons")},
+    task["voice"] = call and {**{k: call[k] for k in ("state", "phase", "conversation_id", "approved_at", "proposed_at", "reasons")},
                               "proposed_label": call["proposed_at"] and label(call["proposed_at"])}
+    task["stage"] = stage(task)
     return task
+
+
+def stage(task):
+    """The one user-facing appointment state, derived from stored task, request and call state."""
+    voice = task["voice"] or {}
+    if task["state"] == "RESOLVED":
+        return "confirmed"
+    if task["state"] == "REQUESTED":
+        if voice.get("state") == "pending":
+            return "calling" if voice.get("phase") in (None, "initiated", "in-progress") else "waiting"
+        return {"needs_approval": "ready_for_approval", "follow_up": "unable_to_confirm"}.get(voice.get("state"), "waiting")
+    if task["state"] == "PROPOSED" and task["request_status"] == "prepared":
+        return "ready_for_approval"
+    return None
 
 
 def status_message(db, pid, tid, state, text, source_id=None):
