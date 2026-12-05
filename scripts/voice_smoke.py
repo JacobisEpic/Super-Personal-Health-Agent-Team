@@ -7,6 +7,7 @@
 import argparse
 import json
 import sys
+from datetime import date
 from pathlib import Path
 
 from app.voice import (CallLedger, CallStarted, VoiceClient, VoiceConfig, VoiceError, demo_call_key, demo_request,
@@ -63,8 +64,17 @@ def main(argv=None):
     config = VoiceConfig.from_env()
     request = demo_request()
     client = VoiceClient(config)
+    key, entry = None, {}
+    if args.resume:
+        entries = json.loads(LEDGER.read_text()) if LEDGER.exists() else {}
+        key, entry = next(((k, v) for k, v in entries.items() if v.get("conversation_id") == args.resume), (None, {}))
+        if entry.get("request_date"):
+            request = demo_request(date.fromisoformat(entry["request_date"]))
+        else:
+            print("No ledger entry for this conversation; validating against today's scheduling window.")
     try:
-        config.check(live=not args.dry_run)
+        # Resuming only reads an existing conversation, so it works with dialing disabled.
+        config.check(live=not (args.dry_run or args.resume))
         describe(request, config)
         if args.dry_run:
             payload = client.outbound_payload(request)
@@ -74,8 +84,6 @@ def main(argv=None):
             return 0
         ledger = CallLedger(LEDGER)
         if args.resume:
-            entry = next((v for v in json.loads(LEDGER.read_text()).values() if v.get("conversation_id") == args.resume),
-                         {}) if LEDGER.exists() else {}
             started = CallStarted(conversation_id=args.resume, call_sid=entry.get("call_sid"))
         else:
             print("\nThis will place a REAL phone call to the configured mock receptionist.")
@@ -96,8 +104,8 @@ def main(argv=None):
         conversation = client.wait_for_result(started.conversation_id, timeout=args.timeout,
                                               on_status=lambda s: print(messages.get(s, f"Status: {s}")))
         outcome = evaluate(conversation, request, started, config.agent_id)
-        if not args.resume:
-            ledger.update(demo_call_key(request), state=outcome.status)
+        if key:
+            ledger.update(key, state=outcome.status)
         report(outcome)
         if args.transcript:
             print("\nTranscript:")

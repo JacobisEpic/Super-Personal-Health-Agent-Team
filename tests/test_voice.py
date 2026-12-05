@@ -89,6 +89,22 @@ def test_dry_run_makes_no_request(monkeypatch, capsys):
     assert "+1••••••1234" in out and "+15550001234" not in out and "test-key" not in out and "Raj Patel" in out
 
 
+def test_resume_uses_original_request_and_works_with_dialing_disabled(tmp_path, monkeypatch, capsys):
+    from scripts import voice_smoke
+    ledger_path = tmp_path / "calls.json"
+    CallLedger(ledger_path).update(demo_call_key(REQUEST), state="pending", conversation_id="conv_1", call_sid="CA1",
+                                   request_date=str(TODAY))
+    stub = client((200, conversation(data=GOOD)), VOICE_CALL_ENABLED="false")
+    monkeypatch.setattr(voice_smoke, "LEDGER", ledger_path)
+    monkeypatch.setattr(voice_smoke, "VoiceConfig", type("C", (), {"from_env": staticmethod(lambda: stub.config)}))
+    monkeypatch.setattr(voice_smoke, "VoiceClient", lambda config: stub)
+    monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("prompted"))
+    assert voice_smoke.main(["--resume", "conv_1"]) == 0
+    assert "Appointment confirmed" in capsys.readouterr().out
+    assert [m for m, *_ in stub.transport.calls] == ["GET"]
+    assert CallLedger(ledger_path).get(demo_call_key(REQUEST))["state"] == "confirmed"
+
+
 def test_outbound_request_construction():
     c = client((200, {"success": True, "message": "ok", "conversation_id": "conv_1", "callSid": "CA1"}))
     started = c.start_call(REQUEST)

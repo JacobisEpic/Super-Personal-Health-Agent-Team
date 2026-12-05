@@ -521,5 +521,6 @@ def place_call(client, ledger, key, request):
     except VoiceError:
         ledger.release(key)
         raise
-    ledger.update(key, state="pending", conversation_id=started.conversation_id, call_sid=started.call_sid)
+    ledger.update(key, state="pending", conversation_id=started.conversation_id, call_sid=started.call_sid,
+                  request_date=str(request.current_date))
     return started
