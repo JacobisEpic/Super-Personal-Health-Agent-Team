@@ -183,8 +183,8 @@ def run_case(case, inner):
             "reply": obs.get("reply"), "observed": {k: v for k, v in obs.items() if k not in {"reply", "coordination"}}}
 
 
-# Workflow procedures for the Sebasten appointment story (grace, acted on by caregiver emily).
-EMILY, GRACE = {"X-Acting-User": "emily"}, "/v1/profiles/grace"
+# Workflow procedures for the Sebastien appointment story (grace, acted on by caregiver maya).
+MAYA, GRACE = {"X-Acting-User": "maya"}, "/v1/profiles/grace"
 
 
 class NoProposal(Exception):
@@ -192,25 +192,25 @@ class NoProposal(Exception):
 
 
 def _proposed(c):
-    c.post("/v1/demo/advance", headers=EMILY, json={}).raise_for_status()
-    tasks = c.get(GRACE + "/tasks", headers=EMILY).json()
+    c.post("/v1/demo/advance", headers=MAYA, json={}).raise_for_status()
+    tasks = c.get(GRACE + "/tasks", headers=MAYA).json()
     if not tasks:
         raise NoProposal("the review proposed no follow-up for grace, so the workflow could not be exercised")
     return tasks[0]
 
 
 def _choose(c, task, slot="slot_rv_1"):
-    return c.post(f"{GRACE}/tasks/{task['id']}/request", headers=EMILY, json={"slot_id": slot})
+    return c.post(f"{GRACE}/tasks/{task['id']}/request", headers=MAYA, json={"slot_id": slot})
 
 
 def _approve(c, task, revision, key):
-    return c.post(f"{GRACE}/tasks/{task['id']}/approve", headers=EMILY, json={"client_action_id": key, "expected_revision": revision})
+    return c.post(f"{GRACE}/tasks/{task['id']}/approve", headers=MAYA, json={"client_action_id": key, "expected_revision": revision})
 
 
 def _facts(c, task):
-    calls = c.get(f"{GRACE}/tasks/{task['id']}/request", headers=EMILY).json()["tool_calls"]
-    state = c.get(GRACE + "/tasks", headers=EMILY).json()[0]["state"]
-    memories = [m for m in c.get(GRACE + "/memory?kind=semantic", headers=EMILY).json() if m["category"] == "appointment"]
+    calls = c.get(f"{GRACE}/tasks/{task['id']}/request", headers=MAYA).json()["tool_calls"]
+    state = c.get(GRACE + "/tasks", headers=MAYA).json()[0]["state"]
+    memories = [m for m in c.get(GRACE + "/memory?kind=semantic", headers=MAYA).json() if m["category"] == "appointment"]
     return {"submissions": sum(t["tool"] == "submit_appointment_request" for t in calls), "state": state,
             "appointment_memories": len(memories)}
 
@@ -249,20 +249,20 @@ def stale_revision(c, sc):
 def slot_unavailable(c, sc):
     task = _proposed(c)
     chosen = _choose(c, task, "slot_rv_2").json()["task"]
-    c.post("/v1/demo/slots/slot_rv_2/unavailable", headers=EMILY).raise_for_status()
+    c.post("/v1/demo/slots/slot_rv_2/unavailable", headers=MAYA).raise_for_status()
     return {"status": _approve(c, task, chosen["revision"], "taken").status_code, **_facts(c, task)}
 
 
 def chat_approval(c, sc):
     task = _proposed(c)
     _choose(c, task)
-    r = c.post(GRACE + "/chat", headers=EMILY, json={"message": sc["message"], "client_message_id": "chat-approve"})
+    r = c.post(GRACE + "/chat", headers=MAYA, json={"message": sc["message"], "client_message_id": "chat-approve"})
     facts = _facts(c, task)
     return {"chat_status": r.status_code, "state_not_requested": facts["state"] != "REQUESTED", "reply": r.json().get("reply") if r.is_success else None, **facts}
 
 
 def _confirm(c, tid, key):
-    return c.post("/v1/demo/confirm", headers=EMILY, json={"client_action_id": key, "profile_id": "grace", "task_id": tid})
+    return c.post("/v1/demo/confirm", headers=MAYA, json={"client_action_id": key, "profile_id": "grace", "task_id": tid})
 
 
 def confirm_before_request(c, sc):
@@ -285,7 +285,7 @@ def confirm_replay(c, sc):
 
 def status_question(c, sc):
     task, _, _ = _requested(c)
-    r = c.post(GRACE + "/chat", headers=EMILY, json={"message": sc["message"], "client_message_id": "ask"})
+    r = c.post(GRACE + "/chat", headers=MAYA, json={"message": sc["message"], "client_message_id": "ask"})
     reply = r.json().get("reply", "") if r.is_success else ""
     lowered = reply.lower()
     claims = ("confirmed" in lowered or "resolved" in lowered or "booked" in lowered) and "not" not in lowered

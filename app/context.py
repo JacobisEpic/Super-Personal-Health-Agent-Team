@@ -4,7 +4,9 @@ from zoneinfo import ZoneInfo
 
 from .access import MEMBERS, relationship
 from .coordination import find_appointments, get_primary_care_provider, scheduling_constraints
+from .signals import combined_signals
 from .store import now, profile, rows
+
 
 
 def retrieve(db, pid, *, actor=None, message=""):
@@ -87,7 +89,7 @@ def retrieve(db, pid, *, actor=None, message=""):
                                          "constraints": constraints, "reported_conflicts": calendar["busy"]})
     return {"profile_id": pid, "patient": person["display_name"], "as_of": when, "plans": plans, "tasks": tasks, "facts": facts,
             "speaker": {"name": MEMBERS[actor]["display_name"], "relationship": relationship(actor, pid)} if actor else None,
-            "conversation": conversation, "availability": availability,
+            "conversation": conversation, "availability": availability, "alerts": combined_signals(db, pid),
             "sources": {sid: {"type": s["source_type"], "event_type": s["event_type"], "name": s["source_name"],
                               "time": s["occurred_at"], "text": s["payload"]["text"]} for sid, s in sources.items()}}
 

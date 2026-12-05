@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -12,6 +13,8 @@ from fastapi.staticfiles import StaticFiles
 
 from .access import MEMBERS, ACT, VIEW, acting_user, authorize, household_view, relationship
 from .fixtures import pollen
+from . import records as fhir
+from .signals import combined_signals
 from .coordination import coordinate, prepare_request, visit_summary
 from .domain import Action, Advance, Approval, ChangedTime, Chat, Confirmation, Event, ProviderStatus, Reset, Review, SlotChoice
 from .model import ChatGPTModel, LiveModel, MockModel
@@ -116,6 +119,22 @@ def create_app(path=None, provider=None, demo=None, interval=None, auth=None, vo
     def household(actor: Actor):
         return household_view(who(actor))
 
+    @app.get("/v1/household/admin")
+    def household_admin(actor: Actor):
+        actor = who(actor)
+        visible = [pid for pid in MEMBERS if relationship(actor, pid)]
+        with connect(path) as db:
+            clock = now(db)
+            devices = rows(db, f"""SELECT profile_id,source_name,json_extract(payload,'$.device_id') AS device_id,
+                               json_group_array(DISTINCT json_extract(payload,'$.observation_type')) AS metrics,
+                               MAX(occurred_at) AS last_reading FROM sources WHERE source_type='wearable' AND occurred_at<=?
+                               AND profile_id IN ({",".join("?" * len(visible))}) GROUP BY profile_id,source_name""",
+                           (clock, *visible))
+        return {**household_view(actor), **fhir.admin(actor, [
+            {"name": d["source_name"], "person": MEMBERS[d["profile_id"]]["display_name"], "status": "connected",
+             "metrics": [m.replace("_", " ") for m in json.loads(d["metrics"])], "sync": "continuous",
+             "last_reading": d["last_reading"]} for d in devices])}
+
     @app.post("/v1/events")
     def ingest(event: Event):
         return app.state.service.ingest(event)
@@ -132,7 +151,7 @@ def create_app(path=None, provider=None, demo=None, interval=None, auth=None, vo
             return rows(db, "SELECT * FROM messages WHERE profile_id=? ORDER BY rowid DESC LIMIT ?", (pid, limit))[::-1]
 
     @app.get("/v1/profiles/{pid}/sources")
-    def sources(pid: str, actor: Actor, source_type: Literal["ehr", "patient", "environment", "mock_provider", "wearable"] | None = None,
+    def sources(pid: str, actor: Actor, source_type: Literal["ehr", "patient", "environment", "mock_provider", "wearable", "care_team"] | None = None,
                 limit: Limit = 40):
         who(actor, pid)
         with connect(path) as db:
@@ -146,6 +165,27 @@ def create_app(path=None, provider=None, demo=None, interval=None, auth=None, vo
         with connect(path) as db:
             profile(db, pid)
             return scoped(db, "sources", pid, sid)
+
+    @app.get("/v1/profiles/{pid}/records")
+    def records(pid: str, actor: Actor):
+        who(actor, pid)
+        with connect(path) as db:
+            profile(db, pid)
+            return fhir.summary(pid, now(db))
+
+    @app.get("/v1/profiles/{pid}/records/{kind}/{rid}")
+    def record(pid: str, actor: Actor, kind: str, rid: str):
+        who(actor, pid)
+        with connect(path) as db:
+            profile(db, pid)
+            return fhir.resource(pid, f"{kind}/{rid}", now(db))
+
+    @app.get("/v1/profiles/{pid}/signals")
+    def signals(pid: str, actor: Actor):
+        who(actor, pid)
+        with connect(path) as db:
+            profile(db, pid)
+            return combined_signals(db, pid)
 
     @app.get("/v1/profiles/{pid}/memory")
     def memory(pid: str, actor: Actor, kind: Literal["clinical", "episodic", "semantic"] | None = None,
