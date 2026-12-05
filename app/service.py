@@ -41,7 +41,10 @@ class Service:
                 raise RuntimeError("Demo and wall-clock modes require separate databases")
             else:
                 existing = {r["id"] for r in db.execute("SELECT id FROM profiles")}
-                if missing := [pid for pid in PROFILES if pid not in existing]:
+                if demo and existing - set(PROFILES):
+                    # A demo store from an earlier fictional cast: its records share ids with the current one, so start over.
+                    seed(db, state["variant"], demo, calendar=calendar)
+                elif missing := [pid for pid in PROFILES if pid not in existing]:
                     seed(db, state["variant"], demo, only=missing)  # A store created before these members existed.
                 if not one(db, "SELECT id FROM providers"):
                     seed_directory(db)
