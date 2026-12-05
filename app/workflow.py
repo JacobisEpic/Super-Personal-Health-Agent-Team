@@ -109,6 +109,7 @@ def task_detail(db, pid, tid):
     request = one(db, "SELECT status FROM requests WHERE profile_id=? AND task_id=?", (pid, tid))
     task["request_status"] = request["status"] if request else None
     task["coordinated"] = bool(one(db, "SELECT id FROM tool_calls WHERE profile_id=? AND task_id=? LIMIT 1", (pid, tid)))
+    task["requires_slot"] = task["action_type"] == "arrange_followup" and pid in PCP
     return task
 
 

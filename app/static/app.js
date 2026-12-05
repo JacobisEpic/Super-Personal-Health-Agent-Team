@@ -185,7 +185,7 @@ function renderTasks(data) {
     const row = node("div", undefined, "stack-actions");
     if (t.state === "PROPOSED" && !t.evidence_current) c.append(para("A supporting report was corrected. Review the new evidence before approval."));
     for (const [route, title] of [["approve", "Approve simulated request"], ["dismiss", "Dismiss"]]) {
-      const choosing = t.coordinated && !t.request_status;
+      const choosing = (t.coordinated || t.requires_slot) && !t.request_status;
       if (t.state === "PROPOSED" && (route === "dismiss" || (t.evidence_current && !choosing))) row.append(button(title, () => action(async () => {
         const consent = {client_action_id: route + "-" + t.id};
         if (route === "approve") consent.expected_revision = t.revision;
@@ -194,7 +194,7 @@ function renderTasks(data) {
       }), route === "approve" ? "primary" : ""));
     }
     const found = (state.options || {})[t.id];
-    if (t.state === "PROPOSED" && t.coordinated && !t.request_status) c.append(para("Choose an appointment option to prepare the request before approval."));
+    if (t.state === "PROPOSED" && (t.coordinated || t.requires_slot) && !t.request_status) c.append(para("Choose an appointment option to prepare the request before approval."));
     if (t.state === "PROPOSED" && t.action_type === "arrange_followup") {
       row.append(button("Find appointment options", () => action(async () => {
         const r = await api("/v1/profiles/" + state.profile + "/tasks/" + t.id + "/coordinate", {});
