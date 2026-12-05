@@ -74,8 +74,10 @@ class MockModel:
             symptom = next((w for w in ("cough", "headache", "nausea", "fatigue", "pain", "rash") if w in words), None)
             prior = None
             if correction(text):
-                prior = next((f for f in context["facts"] if f["source_type"] == "patient" and
-                              (f["canonical_key"] == symptom or normalized(f["content"]) & words - {"once","twice","week"})), None)
+                prior = next((f for f in context["facts"] if f["source_type"] == "patient" and (
+                    f["canonical_key"] == symptom if symptom
+                    else bool(normalized(f["content"]) & (words - {"once", "twice", "week", "nighttime"}))
+                )), None)
             routine = words & {"run", "walk", "swim", "cycling", "read"}
             positive = not re.search(r"\b(no|not|never|without|denies|haven't|didn't|don't|stopped)\b", text)
             if (symptom or routine or prior) and (positive or prior):

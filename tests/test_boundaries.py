@@ -194,6 +194,16 @@ def test_casual_actually_message_creates_new_memory(c):
     assert len(res.json()["extracted_memory_ids"]) == 1
 
 
+def test_different_symptom_with_sleep_does_not_overwrite_cough(c):
+    cough_id, = message(c, REPORT, "cough-report").json()["extracted_memory_ids"]
+    res = message(c, "Actually, I had a headache after sleeping.", "headache-after-sleep")
+    assert res.status_code == 200
+    headache_id, = res.json()["extracted_memory_ids"]
+    active = {m["canonical_key"]: m["id"] for m in c.get(BASE + "/memory?kind=episodic").json()}
+    assert active["cough"] == cough_id
+    assert active["headache"] == headache_id
+
+
 def test_confirmation_text_is_human_readable(c):
     message(c, REPORT, "report").raise_for_status()
     c.post("/v1/demo/advance").raise_for_status()
