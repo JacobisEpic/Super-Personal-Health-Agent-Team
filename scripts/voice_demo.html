@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>STAR voice appointment demo</title>
+<style>
+body{font:16px/1.5 system-ui,sans-serif;max-width:640px;margin:2rem auto;padding:0 1rem;color:#1d2433}
+.banner{background:#fff4d6;border:1px solid #e0b84c;padding:.75rem 1rem;border-radius:8px}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:.25rem 1rem}dt{font-weight:600}
+button{font:inherit;padding:.6rem 1.2rem;border-radius:6px;border:0;background:#2350c8;color:#fff;cursor:pointer}
+button:disabled{background:#9aa6c4;cursor:not-allowed}
+.ok{color:#11733a}.bad{color:#a32020}pre{white-space:pre-wrap;background:#f4f6fa;padding:.75rem;border-radius:6px}
+</style>
+</head>
+<body>
+<h1>STAR voice appointment demo</h1>
+<p class="banner"><strong>Fictional demonstration, real phone call.</strong> The patient, provider and appointment are fictional.
+Starting the call dials the server-configured, consenting mock receptionist. No real clinic is contacted.</p>
+<h2>Request</h2>
+<dl id="request"></dl>
+<h2>Call</h2>
+<p id="config"></p>
+<label><input type="checkbox" id="ack"> I understand this places a real phone call to the configured mock receptionist.</label>
+<p><button id="start" disabled>Review complete — initiate call</button></p>
+<p id="phase"></p>
+<div id="result"></div>
+<details id="transcript-box" hidden><summary>Transcript</summary><pre id="transcript"></pre></details>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const phases = {idle:"Not started", initiated:"Dialing…", "in-progress":"Call in progress…", processing:"Call ended, processing…",
+  analyzing:"Analyzing conversation…", done:"Analysis complete", resuming:"Resuming an earlier call…", complete:"Complete", error:"Error"};
+let ready = false, timer;
+async function refresh() {
+  const s = await (await fetch("api/state")).json();
+  const r = s.request;
+  $("request").innerHTML = [["Patient", r.patient_name + " (fictional)"], ["Provider", r.provider_name + " (fictional)"],
+    ["Follow-up", r.appointment_reason], ["Preferred window", `${r.preferred_window}, ${r.earliest_date} to ${r.latest_date}, ${r.hours} ${r.timezone}`],
+    ["Caregiver", r.caregiver_name]].map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
+  ready = s.enabled && !s.missing.length && s.phase === "idle" && !s.ledger;
+  $("config").innerHTML = s.missing.length ? `<span class="bad">Missing configuration: ${esc(s.missing.join(", "))}</span>`
+    : !s.enabled ? `<span class="bad">VOICE_CALL_ENABLED is false.</span> Calling ${esc(s.destination)} is disabled.`
+    : s.ledger && s.phase === "idle" ? `A call was already placed today (${esc(s.ledger.state)}). Restart is required to call again.`
+    : `Will call ${esc(s.destination)}.`;
+  $("start").disabled = !(ready && $("ack").checked);
+  $("phase").textContent = "Status: " + (phases[s.phase] || s.phase) + (s.conversation_id ? ` — conversation ${s.conversation_id}` : "");
+  if (s.error) $("result").innerHTML = `<p class="bad">${esc(s.error)}</p>`;
+  const o = s.outcome;
+  if (o) {
+    $("result").innerHTML = o.status === "confirmed"
+      ? `<p class="ok"><strong>Appointment confirmed</strong> (arrangement only)</p><dl><dt>Date</dt><dd>${esc(o.appointment_date)}</dd>
+         <dt>Time</dt><dd>${esc(o.appointment_time.slice(0,5))} ${esc(o.appointment_timezone)}</dd>
+         <dt>Reference</dt><dd>${esc(o.confirmation_reference || "None given")}</dd></dl><pre>${esc(o.evidence_excerpt)}</pre>`
+      : `<p class="bad"><strong>${esc({not_confirmed:"Not confirmed", review_required:"Needs human review", call_failed:"Call did not complete"}[o.status])}</strong>: ${esc(o.reasons.join(", "))}</p>`;
+    $("result").innerHTML += `<p>Source: ElevenLabs conversation ${esc(o.conversation_id)}</p>`;
+    $("transcript").textContent = o.transcript.map(t => (t.role === "agent" ? "STAR" : "Receptionist") + ": " + t.message).join("\n");
+    $("transcript-box").hidden = !o.transcript.length;
+  }
+  if (["complete", "error"].includes(s.phase)) clearInterval(timer);
+}
+$("ack").onchange = () => { $("start").disabled = !(ready && $("ack").checked); };
+$("start").onclick = async () => {
+  $("start").disabled = true; ready = false;
+  const res = await fetch("api/call", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({acknowledged_real_call: $("ack").checked})});
+  if (!res.ok) $("result").innerHTML = `<p class="bad">${esc((await res.json()).detail)}</p>`;
+  refresh();
+};
+refresh(); timer = setInterval(refresh, 3000);
+</script>
+</body>
+</html>
