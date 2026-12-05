@@ -20,10 +20,12 @@ def moved(event, days):
     if not days:
         return event
     def spoken(match):
-        day = datetime(event.occurred_at.year, 4, int(match[1])) + timedelta(days=days)
-        return f"{day:%B} {day.day}"
+        first, last = (datetime(event.occurred_at.year, 4, int(d)) + timedelta(days=days) for d in (match[1], match[2] or match[1]))
+        if not match[2]:
+            return f"{first:%B} {first.day}"
+        return f"{first:%B} {first.day} to {last.day if last.month == first.month else f'{last:%B} {last.day}'}"
     payload = event.payload.model_copy(update={
-        "text": re.sub(r"April (\d{1,2})", spoken, event.payload.text),
+        "text": re.sub(r"April (\d{1,2})(?: to (\d{1,2}))?", spoken, event.payload.text),
         "care_plan_items": [i.model_copy(update={"due_date": i.due_date + timedelta(days=days)}) for i in event.payload.care_plan_items],
         "appointment_at": event.payload.appointment_at and datetime.fromisoformat(shift(event.payload.appointment_at.isoformat(), days))})
     return event.model_copy(update={"occurred_at": datetime.fromisoformat(shift(event.occurred_at.isoformat(), days)), "payload": payload})
