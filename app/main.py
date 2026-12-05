@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .access import ACT, VIEW, acting_user, authorize, household_view, relationship
+from .access import MEMBERS, ACT, VIEW, acting_user, authorize, household_view, relationship
 from .fixtures import pollen
 from .coordination import coordinate, prepare_request, visit_summary
 from .domain import Action, Advance, Approval, Chat, Confirmation, Event, ProviderStatus, Reset, Review, SlotChoice
@@ -87,6 +87,11 @@ def create_app(path=None, provider=None, demo=None, interval=None, auth=None):
         return {"status": "degraded" if worker_error or not model.configured else "ok", "llm_mode": model.mode,
                 "configured": model.configured, "worker_running": app.state.worker.is_alive(), "worker_error": worker_error,
                 "demo_mode": demo}
+
+    @app.get("/v1/identities")
+    def identities():
+        """Synthetic sign-in picker: names only. No health data or access grants are exposed without an acting user."""
+        return [{"id": k, "display_name": m["display_name"]} for k, m in MEMBERS.items()]
 
     @app.get("/v1/profiles")
     def profiles(actor: Actor):
