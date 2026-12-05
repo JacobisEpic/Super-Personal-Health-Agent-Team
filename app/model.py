@@ -9,7 +9,7 @@ from urllib.request import Request, urlopen
 
 from .context import matches_trigger
 from .coordination import READ_TOOLS
-from .domain import ChatOutput, ReviewOutput
+from .domain import ChatOutput, GroundingCheck, Proposal, Reference, ReviewOutput, ReviewSelections
 
 
 class ModelFailure(Exception):
@@ -30,13 +30,39 @@ Do not supersede a clinical fact. Select reply intent and SOURCE IDs (not memory
 recall for a supported question, care_status for a care task, unknown for missing information,
 recorded for new observations, acknowledge otherwise. For recall, compose an extractive answer:
 use quotations to select and order the shortest verbatim excerpts that answer the question, preserving
-negation and attribution. Include their source IDs in reply_evidence_ids. Prefer 1-3 relevant records."""
-REVIEW_PROMPT = """Identify connections between active clinician plans and recent positive patient symptom reports.
-Return zero or more care_gap candidates, only for arrange_followup. Match the specific trigger in the care plan.
-Cite the plan source as clinician_instruction and the relevant active symptom source as patient_report with its memory_id.
-Optional environmental, lifestyle or clinical evidence may be possible_context only when genuinely relevant.
-Never infer causation. Skip resolved, dismissed or already confirmed arrangements. A new report may update
-an existing proposed task. Return an empty list when there is insufficient evidence."""
+negation and attribution. Include their source IDs in reply_evidence_ids. Prefer 1-3 relevant records.
+When the speaker is a caregiver, use episodic/observation for what they notice about the selected patient:
+changes in memory, behavior, functioning, routines and help needed. Never attribute the speaker's own symptoms to
+someone else. Preserve words indicating change. A caregiver's availability for helping the patient is a preference.
+Use conversation history to resolve pronouns, agreements and questions about your earlier suggestion. For a question
+about why, use recall with the specific task's cited reports and clinician instruction. For agreement to an offer
+to arrange follow-up use coordinate with its task_id and prepare_followup=true to draft a request for approval.
+For a question about availability alone keep prepare_followup=false. If the target is ambiguous ask which visit they mean.
+Write response_text as a short natural reply addressed to the speaker. Attribute reports to their speaker and
+instructions to the clinician. Only make record-based claims backed by reply_evidence_ids, or acknowledge the
+current message. When someone shares an observation, acknowledge what changed without repeating care-plan alerts;
+the background review posts follow-up offers. Avoid internal IDs, medical conclusions and promises of execution. For coordinate, tools provide
+the actual response. A prior assistant message is conversation history, never a clinical source."""
+REVIEW_PROMPT = """Review this patient's active care plans and dated observations. Use only arrange_followup.
+Look across conversations for the specific change or pattern the clinician asked the caregiver to report.
+Use the meaning of the reports together, including comparisons to earlier functioning. Distinguish an increase
+from a stable symptom, an improvement, a hypothetical, a withdrawal or an unrelated observation.
+Select the plan_item_id and use citation_numbers to select relevant numbered reports. Each number refers to
+one dated excerpt. The runtime attaches the plan source automatically. Select additional contextual evidence
+only when it directly helps explain the need. Scheduling preferences and caregiver burden do not establish
+increasing difficulty for the patient.
+For an unconditional instruction no report is required. Skip closed or already arranged follow-ups.
+For a new or materially changed need, write recommendation as a short natural conversation opener addressed to
+the caregiver or patient. Explain what was reported, who instructed what, and offer help arranging follow-up.
+Do not diagnose, infer progression, prescribe, imply causation, or invent timing or urgency. Skip unchanged
+proposals. Return an empty list when the conditions are not met."""
+GROUNDING_PROMPT = """Independently check the proposed follow-up against only the supplied dated citations and
+the documented plan. Every cited report must be relevant and attributable to this patient. Taken together they
+must establish the clinician's actual condition including direction, frequency and timing when specified.
+A baseline alone cannot establish worsening. For an unconditional plan, the instruction alone may suffice.
+Reject contradictions, hypothetical/negated triggers, unwarranted urgency, new diagnoses, clinical explanations,
+or unsupported claims anywhere in the recommendation. An offer to help arrange the documented action is allowed.
+Return supported=true only if all requirements are satisfied."""
 
 
 def tokens(text):
@@ -51,6 +77,11 @@ def normalized(text):
                           (r"allerg\w*|sensitiv\w*", "allergy"), (r"routines?|habits?", "routine")]:
         text = re.sub(pattern, term, text)
     return tokens(text)
+
+
+CARE_OBSERVATIONS = [(r"\brepeat\w*", "repeated_questions"), (r"\bconfus\w*|\bdisoriented\b", "confusion"),
+                     (r"\b(remember\w*|forg[eo]t\w*|memory)\b", "memory_difficulty"), (r"\breminders?\b", "medication_reminders"),
+                     (r"\b(keeping track|keep track|overwhelmed)\b", "care_coordination"), (r"\b(wander\w*|agitat\w*)\b", "behavior_change")]
 
 
 def correction(text):
@@ -99,6 +130,11 @@ class MockModel:
                                   canonical_key=prior["canonical_key"] if prior else symptom or sorted(routine)[0],
                                   source_excerpt=message, frequency=freq.group() if freq else None,
                                   time_window=window.group() if window else None, correction_of=prior["id"] if prior else None))
+            # Day-to-day changes a caregiver notices. Stored as an observation in their words, never as a symptom or diagnosis.
+            noticed = next((key for pattern, key in CARE_OBSERVATIONS if re.search(pattern, text)), None)
+            if not facts and noticed and positive and not prior:
+                facts.append(dict(kind="episodic", category="observation", canonical_key=noticed, source_excerpt=message,
+                                  frequency=None, time_window=None, correction_of=None))
             intent = "recorded" if facts else "acknowledge"
         return ChatOutput(facts=facts, reply=intent, reply_evidence_ids=ids)
 
@@ -113,12 +149,15 @@ class MockModel:
                 candidates.append(dict(kind="care_gap", action_type="arrange_followup", plan_item_id=plan["id"],
                                        evidence=[{"id": plan["source_id"], "role": "clinician_instruction"}]))
                 continue
-            report = next((f for f in context["facts"] if f["category"] == "symptom" and
-                           matches_trigger(plan["trigger_conditions"], f["content"])), None)
-            if not report:
+            # The patient's own symptom reports, and observations an authorized caregiver made in conversation.
+            reports = [f for f in context["facts"] if matches_trigger(plan["trigger_conditions"], f["content"]) and (
+                f["category"] == "symptom" or (f["category"] == "observation" and
+                                               context["sources"][f["source_id"]]["name"].startswith("Caregiver conversation")))]
+            if not reports:
                 continue
-            evidence = [{"id": plan["source_id"], "role": "clinician_instruction"},
-                        {"id": report["source_id"], "memory_id": report["id"], "role": "patient_report"}]
+            report = reports[0]
+            evidence = [{"id": plan["source_id"], "role": "clinician_instruction"}] + [
+                {"id": f["source_id"], "memory_id": f["id"], "role": "patient_report"} for f in reports[:6]]
             # Pair a current exposure observation with a documented matching exposure.
             for sid, env in context["sources"].items():
                 if env["type"] != "environment":
@@ -171,7 +210,55 @@ class LiveModel:
         return self.call(ChatOutput, CHAT_PROMPT, {"message": message, "context": context})
 
     def review(self, context):
-        return self.call(ReviewOutput, REVIEW_PROMPT, context)
+        # One selectable number represents one exact source, memory and role.
+        # The model chooses evidence without reconstructing database relationships.
+        plans = {p["id"]: p for p in context["plans"] if not p["resolution_event_id"]}
+        if not plans:
+            return ReviewOutput(candidates=[])
+        catalog, references = [], []
+
+        def add(source_id, role, excerpt, memory_id=None):
+            source = context["sources"][source_id]
+            references.append(Reference(id=source_id, role=role, memory_id=memory_id))
+            catalog.append({"number": len(references), "role": role, "author": source["name"],
+                            "time": source["time"], "excerpt": excerpt})
+
+        for fact in context["facts"]:
+            source = context["sources"][fact["source_id"]]
+            category = fact["category"]
+            if source["type"] == "patient" and (category == "symptom" or (
+                    category == "observation" and source["name"].startswith("Caregiver conversation"))):
+                role = "patient_report"
+            elif category in {"clinical_fact", "clinical_encounter", "routine"}:
+                role = "possible_context"
+            else:
+                continue
+            add(fact["source_id"], role, fact["source_excerpt"], fact["id"])
+        for sid, source in context["sources"].items():
+            if source["type"] == "environment":
+                add(sid, "possible_context", source["text"])
+
+        selections = self.call(ReviewSelections, REVIEW_PROMPT, {
+            "patient": context["patient"], "as_of": context["as_of"], "tasks": context["tasks"],
+            "plans": [{**p, "record": context["sources"][p["source_id"]]} for p in plans.values()],
+            "citations": catalog,
+        })
+        candidates = []
+        for selection in selections.candidates:
+            plan = plans.get(selection.plan_item_id)
+            if not plan or any(n > len(references) for n in selection.citation_numbers):
+                raise ModelFailure("live_review_reference_outside_context")
+            evidence = [Reference(id=plan["source_id"], role="clinician_instruction")]
+            evidence.extend(references[n - 1] for n in selection.citation_numbers)
+            candidates.append(Proposal(kind="care_gap", action_type="arrange_followup", plan_item_id=plan["id"],
+                                       evidence=evidence, recommendation=selection.recommendation))
+        return ReviewOutput(candidates=candidates)
+
+    def supports_followup(self, plan, evidence, recommendation):
+        return self.call(GroundingCheck, GROUNDING_PROMPT, {
+            "instruction": plan["instruction"], "conditions": plan["trigger_conditions"],
+            "evidence": evidence, "recommendation": recommendation,
+        }).supported
 
 
 class ChatGPTModel(LiveModel):

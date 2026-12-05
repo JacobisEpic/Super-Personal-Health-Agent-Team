@@ -13,9 +13,10 @@ from fastapi.staticfiles import StaticFiles
 from .access import MEMBERS, ACT, VIEW, acting_user, authorize, household_view, relationship
 from .fixtures import pollen
 from .coordination import coordinate, prepare_request, visit_summary
-from .domain import Action, Advance, Approval, Chat, Confirmation, Event, ProviderStatus, Reset, Review, SlotChoice
+from .domain import Action, Advance, Approval, ChangedTime, Chat, Confirmation, Event, ProviderStatus, Reset, Review, SlotChoice
 from .model import ChatGPTModel, LiveModel, MockModel
 from .service import Service
+from .voice_transport import VoiceTransport
 from .store import PROFILES, connect, now, one, profile, rows, scoped
 from .workflow import evidence_current, task_detail
 
@@ -24,7 +25,7 @@ Limit = Annotated[int, Query(ge=1, le=100)]
 Actor = Annotated[str | None, Depends(acting_user)]
 
 
-def create_app(path=None, provider=None, demo=None, interval=None, auth=None):
+def create_app(path=None, provider=None, demo=None, interval=None, auth=None, voice=None, calendar=None):
     # required: every patient route needs X-Acting-User (fail closed). legacy: no header acts as the URL patient.
     auth = auth or os.getenv("HOUSEHOLD_AUTH") or "required"
     if auth not in {"required", "legacy"}:
@@ -39,11 +40,18 @@ def create_app(path=None, provider=None, demo=None, interval=None, auth=None):
     if not 0.05 <= interval <= 3600:
         raise ValueError("Worker interval must be between 0.05 and 3600 seconds")
     worker_error = None
+    # real: the fictional timeline is moved by whole weeks onto today's calendar, so a live phone call discusses real
+    # upcoming dates. Applied when the demo data is seeded or reset. Defaults to real only when live calls are enabled.
+    calendar = calendar or os.getenv("DEMO_CALENDAR") or ("fixed" if voice else None)
+    voice = voice or VoiceTransport(ledger_path=Path(path).parent / "voice_calls.json")
+    calendar = calendar or ("real" if voice.available else "fixed")
+    if calendar not in {"fixed", "real"}:
+        raise ValueError("DEMO_CALENDAR must be fixed or real")
 
     @asynccontextmanager
     async def lifespan(app):
         nonlocal worker_error
-        service = app.state.service = Service(path, model, demo)
+        service = app.state.service = Service(path, model, demo, voice, calendar)
         stopping = StopEvent()
 
         def work():
@@ -86,7 +94,7 @@ def create_app(path=None, provider=None, demo=None, interval=None, auth=None):
     def health():
         return {"status": "degraded" if worker_error or not model.configured else "ok", "llm_mode": model.mode,
                 "configured": model.configured, "worker_running": app.state.worker.is_alive(), "worker_error": worker_error,
-                "demo_mode": demo}
+                "demo_mode": demo, "voice_enabled": voice.available}
 
     @app.get("/v1/identities")
     def identities():
@@ -198,7 +206,25 @@ def create_app(path=None, provider=None, demo=None, interval=None, auth=None):
     @app.post("/v1/profiles/{pid}/tasks/{tid}/approve")
     def approve(pid: str, actor: Actor, tid: str, body: Approval):
         actor = who(actor, pid, ACT)
-        return app.state.service.transition(pid, tid, "APPROVED", body.client_action_id, body.expected_revision, actor)
+        return app.state.service.transition(pid, tid, "APPROVED", body.client_action_id, body.expected_revision, actor,
+                                            body.transport)
+
+    @app.post("/v1/profiles/{pid}/tasks/{tid}/voice/approve")
+    def approve_changed_time(pid: str, actor: Actor, tid: str, body: ChangedTime):
+        """Renewed approval when a call returned a different time than the approved request."""
+        actor = who(actor, pid, ACT)
+        return app.state.service.voice_decision(pid, tid, actor, body.client_action_id, body.proposed_at)
+
+    @app.post("/v1/profiles/{pid}/tasks/{tid}/voice/decline")
+    def decline_changed_time(pid: str, actor: Actor, tid: str, body: Action):
+        actor = who(actor, pid, ACT)
+        return app.state.service.voice_decision(pid, tid, actor, body.client_action_id)
+
+    @app.get("/v1/profiles/{pid}/tasks/{tid}/voice")
+    def voice_call(pid: str, actor: Actor, tid: str):
+        """The actual call behind a request: transcript, collected data, validation result and timings."""
+        who(actor, pid)
+        return app.state.service.voice_evidence(pid, tid)
 
     @app.post("/v1/profiles/{pid}/tasks/{tid}/dismiss")
     def dismiss(pid: str, actor: Actor, tid: str, body: Action):
@@ -214,7 +240,8 @@ def create_app(path=None, provider=None, demo=None, interval=None, auth=None):
 
     @app.post("/v1/profiles/{pid}/tasks/{tid}/request")
     def prepare(pid: str, actor: Actor, tid: str, body: SlotChoice):
-        """Prepare the exact request for review. Requires permission to act; approval is a separate step."""
+        """Prepare the request for review: one exact time, or the scheduling constraints. Requires permission to act;
+        approval is a separate step."""
         actor = who(actor, pid, ACT)
         with app.state.service.lock(pid), connect(path) as db:
             shared = prepare_request(db, pid, tid, actor, body.slot_id)

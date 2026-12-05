@@ -82,6 +82,13 @@ class Action(Model):
 
 class Approval(Action):
     expected_revision: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
+    # voice places one real phone call to the server-configured demo number; it is never the default.
+    transport: Literal["simulated", "voice"] = "simulated"
+
+
+class ChangedTime(Action):
+    """Renewed approval for the appointment a call returned when it differs from the approved request."""
+    proposed_at: AwareDatetime
 
 
 class Confirmation(Action):
@@ -90,7 +97,15 @@ class Confirmation(Action):
 
 
 class SlotChoice(Model):
-    slot_id: Id
+    """One exact appointment (`slot_id`), or mode "constraints": any time inside the patient's scheduling constraints."""
+    slot_id: Id | None = None
+    mode: Literal["slot", "constraints"] = "slot"
+
+    @model_validator(mode="after")
+    def one_choice(self):
+        if (self.mode == "slot") != bool(self.slot_id):
+            raise ValueError("Send slot_id for an exact appointment, or mode=constraints without one")
+        return self
 
 
 class ProviderStatus(Model):
@@ -129,6 +144,9 @@ class ChatOutput(Model):
     reply: Literal["recall", "recorded", "unknown", "care_status", "acknowledge", "coordinate"]
     reply_evidence_ids: list[Id] = Field(max_length=10)
     quotations: list[Quotation] = Field(default_factory=list, max_length=5)
+    response_text: str | None = Field(default=None, min_length=1, max_length=900)
+    task_id: Id | None = None
+    prepare_followup: bool = False
     # Read-only tools the model asks the runtime to run for an open follow-up. The runtime validates and executes them.
     tools: list[Literal["get_primary_care_provider", "get_insurance_coverage", "check_eligibility", "check_network",
                         "get_scheduling_preferences", "find_appointments"]] = Field(default_factory=list, max_length=6)
@@ -144,8 +162,23 @@ class Proposal(Model):
     kind: Literal["care_gap"]
     action_type: Literal["arrange_followup"]
     plan_item_id: Id
-    evidence: list[Reference] = Field(min_length=1, max_length=8)
+    evidence: list[Reference] = Field(min_length=1, max_length=10)
+    recommendation: str | None = Field(default=None, min_length=1, max_length=900)
 
 
 class ReviewOutput(Model):
     candidates: list[Proposal] = Field(max_length=5)
+
+
+class FollowupSelection(Model):
+    plan_item_id: Id
+    citation_numbers: list[Annotated[int, Field(ge=1)]] = Field(max_length=9)
+    recommendation: str = Field(min_length=1, max_length=900)
+
+
+class ReviewSelections(Model):
+    candidates: list[FollowupSelection] = Field(max_length=5)
+
+
+class GroundingCheck(Model):
+    supported: bool

@@ -1,8 +1,9 @@
 import json
 import sqlite3
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from fastapi import HTTPException
@@ -12,8 +13,10 @@ from .access import MEMBERS
 START = "2026-04-13T21:00:00+00:00"
 MORNING = "2026-04-14T12:00:00+00:00"
 PROFILES = tuple(MEMBERS)
+ZONE = ZoneInfo("America/New_York")
 JSON_FIELDS = {"payload", "structured_value", "trigger_conditions", "evidence", "result",
-               "retrieved_source_ids", "insight_ids", "task_ids", "reply_evidence_ids", "arguments", "shared"}
+               "retrieved_source_ids", "insight_ids", "task_ids", "reply_evidence_ids", "arguments", "shared",
+               "call_request", "reasons", "outcome"}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (singleton INTEGER PRIMARY KEY CHECK(singleton=1), clock TEXT, variant TEXT, mode TEXT);
 CREATE TABLE IF NOT EXISTS profiles (id TEXT PRIMARY KEY, household_id TEXT, display_name TEXT, timezone TEXT, demo_region TEXT, next_review TEXT, dirty INTEGER DEFAULT 0);
@@ -52,6 +55,11 @@ CREATE TABLE IF NOT EXISTS tool_calls (
 CREATE TABLE IF NOT EXISTS requests (
  task_id TEXT PRIMARY KEY REFERENCES tasks(id), profile_id TEXT NOT NULL REFERENCES profiles(id), provider_id TEXT,
  slot_id TEXT REFERENCES slots(id), starts_at TEXT, shared TEXT, status TEXT, created_at TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS voice_calls (
+ task_id TEXT PRIMARY KEY REFERENCES tasks(id), profile_id TEXT NOT NULL REFERENCES profiles(id), state TEXT,
+ conversation_id TEXT, call_sid TEXT, call_request TEXT, approved_at TEXT, proposed_at TEXT, reasons TEXT, outcome TEXT,
+ started_at TEXT, updated_at TEXT, phase TEXT);
+CREATE TABLE IF NOT EXISTS calendar (singleton INTEGER PRIMARY KEY CHECK(singleton=1), offset_days INTEGER);
 CREATE TABLE IF NOT EXISTS actions (
  id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id), task_id TEXT REFERENCES tasks(id),
  event_type TEXT, actor TEXT, occurred_at TEXT, client_action_id TEXT, payload TEXT,
@@ -108,6 +116,29 @@ def scoped(db, table, pid, rid):
     return require(one(db, f"SELECT * FROM {table} WHERE profile_id=? AND id=?", (pid, rid)))
 
 
+def calendar_offset(db):
+    """Days the fictional timeline is moved so its dates fall on the real calendar (0 keeps the fixed April 2026 demo)."""
+    row = one(db, "SELECT offset_days FROM calendar")
+    return row["offset_days"] if row else 0
+
+
+def real_offset(today=None):
+    """Whole weeks (weekdays are kept) that put the demo's review morning on or after today."""
+    today = today or datetime.now(ZONE).date()
+    return max(0, -(-(today - datetime.fromisoformat(MORNING).astimezone(ZONE).date()).days // 7) * 7)
+
+
+def shift(value, days):
+    """Move an ISO date or datetime by whole days, keeping the New York wall-clock time and the original UTC/local style."""
+    if not days or value is None:
+        return value
+    if len(value) == 10:
+        return (date.fromisoformat(value) + timedelta(days=days)).isoformat()
+    original = datetime.fromisoformat(value)
+    moved = (original.astimezone(ZONE).replace(tzinfo=None) + timedelta(days=days)).replace(tzinfo=ZONE)
+    return utc(moved) if original.utcoffset() == timedelta(0) else moved.isoformat()
+
+
 def now(db):
     state = one(db, "SELECT * FROM settings")
     return state["clock"] if state["mode"] == "demo" else utcnow()
@@ -134,6 +165,8 @@ def initialize(path):
         db.execute("PRAGMA application_id=1129270868")
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
+        if "phase" not in {r[1] for r in db.execute("PRAGMA table_info(voice_calls)")}:
+            db.execute("ALTER TABLE voice_calls ADD COLUMN phase TEXT")
 
 
 def add_memory(db, pid, source, kind, category, key, excerpt, value, supersedes=None, mid=None):

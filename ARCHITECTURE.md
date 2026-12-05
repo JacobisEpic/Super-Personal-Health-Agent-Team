@@ -83,7 +83,7 @@ A real deployment would require identity, consent and revocation, least-privileg
 
 - `app/access.py`: one policy table of `(relationship, {view, act})` grants. Routes resolve the acting user before any
   retrieval; missing or unknown identity fails closed. Chat refuses unauthorized named people before the model runs.
-- `app/fixtures.py` `UPSTREAM` + `Service.sync`: a synthetic upstream clinical feed pulled on every worker tick and by the
+- `app/fixtures.py` `UPSTREAM` (currently empty) + `Service.sync`: a synthetic upstream clinical feed pulled on every worker tick and by the
   presenter control through the same `ingest` path. Stable external IDs make replays no-ops.
 - Care responsibilities without symptom triggers (for example "arrange a PCP follow-up within 14 days") are proposed from
   the clinician instruction alone; symptom-triggered plans still need a matching patient report.

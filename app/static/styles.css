@@ -14,7 +14,7 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; height: 100vh; height: 100dvh; display: grid; grid-template-columns: clamp(212px, 20vw, 270px) minmax(0, 1fr); overflow: hidden; }
+body { margin: 0; height: 100vh; height: 100dvh; display: grid; grid-template-columns: clamp(212px, 20vw, 270px) minmax(0, 1fr); grid-template-rows: minmax(0,1fr); overflow: hidden; }
 button, textarea, select { font: inherit; color: inherit; }
 button, select { min-height: 44px; }
 button { border: 0; background: transparent; cursor: pointer; padding: 7px 13px; font-weight: 550; }
@@ -31,7 +31,7 @@ small, .meta, .subtle, .brand-sub { font-size: .86rem; color: var(--muted); }
 .sr-only, .skip:not(:focus) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .skip:focus { position: fixed; z-index: 5; padding: 10px; background: white; }
 .mobile-bar { display: none; }
-#rail { background: var(--rail); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 38px 20px 22px; }
+#rail { min-height: 0; overflow-y: auto; background: var(--rail); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 38px 20px 22px; }
 .rail-top { padding: 0 12px; }
 .brand { display: flex; gap: 10px; align-items: center; font-size: 36px; line-height: 1.1; letter-spacing: -.075em; }
 .mark { font: 1.16em/1 Georgia, serif; color: var(--accent); }

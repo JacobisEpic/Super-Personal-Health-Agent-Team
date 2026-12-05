@@ -140,14 +140,19 @@ without a known `X-Acting-User` with 401. `GET /v1/identities` lists synthetic n
 **View vs act.** Grants carry `view` and/or `act`. Read routes need `view`; preparing a request, approving, dismissing and
 confirming need `act` (403 "not authorized to act"). `GET /v1/household` returns each profile's `permissions`.
 
-| Acting user | Raj (care recipient) | Leo (child) | Ruth |
+| Acting user | Grace (care recipient) | Leo (child) | Ruth |
 |---|---|---|---|
-| Maya Patel (account owner) | view, act | view, act | none |
+| Emily Sebasten (account owner) | view, act | view, act | none |
 | Sarah Morgan | none | none | view only |
-| Leo Patel | none | self only | none |
+| Leo Sebasten | none | self only | none |
 
 **Upstream sync.** `POST /v1/demo/sync` pulls due records from the synthetic upstream feed through the same idempotent
-ingestion the worker runs on every tick, then reviews affected profiles. Replays return `created: []`.
+ingestion the worker runs on every tick, then reviews affected profiles. The current scenario's feed is empty, so it
+returns `created: []`.
+
+**Caregiver history.** A demo reset replays Emily's earlier conversations about Grace (`hist_g_01` to `hist_g_08`) as
+sources, message pairs and memories. Event ingestion rejects source names starting with "Caregiver conversation" (422):
+only chat writes them. A caregiver observation can support a follow-up only when the clinician's plan names that change.
 
 **Proactive messages.** A new insight inserts one assistant message (`processing_status: "proactive"`,
 `result: {insight_id, task_id, evidence_ids}`) into `GET /v1/profiles/{pid}/messages`. Task state changes add
@@ -159,12 +164,17 @@ ingestion the worker runs on every tick, then reviews affected profiles. Replays
 |---|---|---|
 | `POST /v1/profiles/{pid}/tasks/{tid}/coordinate` | view | Runs read-only tools: PCP, insurance card, eligibility, network, preferences, slots. Returns `{status, provider, coverage, eligibility, network, preferences, options[]}`; `status` is `available`, `none_available`, `provider_unavailable` or `no_provider`. |
 | `POST /v1/profiles/{pid}/tasks/{tid}/request` `{slot_id}` | act | Prepares the exact request and returns `{shared, task}`. The task `draft` and `revision` change, so earlier approvals are stale. |
+| `POST /v1/profiles/{pid}/tasks/{tid}/request` `{mode: "constraints"}` | act | Prepares a bounded request instead of one time: the task's provider, any weekday morning up to the plan's due date, excluding days the caregiver's remembered statements rule out (`draft.constraints.busy[]`, each with its memory and source id). A confirmed time inside the limits is saved; one outside them needs renewed approval. |
 | `POST /v1/profiles/{pid}/tasks/{tid}/approve` | act | Revision-checked consent. Rechecks the slot (409 if taken) and provider (503 if offline; nothing submitted). Then `REQUESTED`. |
+| `POST /v1/profiles/{pid}/tasks/{tid}/approve` with `transport: "voice"` | act | Optional. Places one phone call for the approved request when `/health` reports `voice_enabled`; see [VOICE_POC.md](VOICE_POC.md). |
+| `POST /v1/profiles/{pid}/tasks/{tid}/voice/approve`, `/voice/decline` | act | Renewed approval or decline when the call returned a different time (`task.voice.state == "needs_approval"`). |
 | `POST /v1/demo/confirm` | act | Simulated provider confirmation at the selected slot; saves an `appointment` memory. |
 | `GET /v1/profiles/{pid}/tasks/{tid}/request` | view | Request record and every persisted tool call. |
 | `GET /v1/profiles/{pid}/tasks/{tid}/visit-summary` | view | Source-backed summary items; no diagnosis. |
 | `POST /v1/demo/slots/{slot_id}/unavailable`, `POST /v1/demo/providers/{id}/status` `{status}` | demo | Presenter failure controls. |
 
-Chat: "Can you help me book his follow-up?" returns `extraction_status: "coordinated"` and `coordination` (same shape as
+Chat: "Can you help me book her follow-up?" returns `extraction_status: "coordinated"` and `coordination` (same shape as
 `/coordinate`). The model may only request the six read-only tools; submission always requires `/approve`.
-Preferences such as "Dad prefers morning appointments." are stored as `category: "preference"` memory.
+Preferences such as "Mom prefers morning appointments." are stored as `category: "preference"` memory.
+
+`GET /v1/profiles/{pid}/tasks/{tid}/voice` returns the phone call behind a request (transcript, collected data, validation result, timings); 404 if no call was placed. Each task also carries `stage`: `ready_for_approval`, `calling`, `waiting`, `confirmed`, `unable_to_confirm` or `null`.
