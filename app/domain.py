@@ -1,0 +1,119 @@
+from datetime import date
+from typing import Annotated, Literal
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+
+Id = Annotated[str, Field(min_length=1, max_length=120, pattern=r"^[a-zA-Z0-9_.:-]+$")]
+Text = Annotated[str, Field(min_length=1, max_length=4000)]
+Variant = Literal["main", "followup_confirmed", "no_care_plan", "no_pollen"]
+
+
+class Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class PlanItem(Model):
+    external_item_id: Id
+    action_type: Literal["arrange_followup"]
+    instruction: Text
+    due_date: date
+    trigger_conditions: list[Text] = Field(min_length=1, max_length=8)
+
+
+class Payload(Model):
+    text: Text
+    care_plan_items: list[PlanItem] = Field(default_factory=list, max_length=12)
+    plan_item_id: Id | None = None
+    task_id: Id | None = None
+    appointment_at: AwareDatetime | None = None
+    correction_of: Id | None = None
+
+
+class Event(Model):
+    schema_version: Literal[1]
+    profile_id: Id
+    source_type: Literal["ehr", "patient", "environment", "mock_provider"]
+    source_name: Annotated[str, Field(min_length=1, max_length=120)]
+    external_id: Id
+    event_type: Literal["clinical_fact", "clinical_encounter", "care_plan", "environment_observation",
+                        "patient_observation", "provider_confirmation", "memory_correction"]
+    occurred_at: AwareDatetime
+    payload: Payload
+
+    @model_validator(mode="after")
+    def validate_adapter(self):
+        kinds = {"ehr": {"clinical_fact", "clinical_encounter", "care_plan"},
+                 "patient": {"patient_observation", "memory_correction"},
+                 "environment": {"environment_observation"}, "mock_provider": {"provider_confirmation"}}
+        if self.event_type not in kinds[self.source_type]:
+            raise ValueError("Event type is incompatible with source adapter")
+        if bool(self.payload.care_plan_items) != (self.event_type == "care_plan"):
+            raise ValueError("Only care plans carry nonempty care_plan_items")
+        if len({i.external_item_id for i in self.payload.care_plan_items}) != len(self.payload.care_plan_items):
+            raise ValueError("Duplicate care plan item")
+        if (self.event_type == "memory_correction") != bool(self.payload.correction_of):
+            raise ValueError("A correction must reference a patient memory")
+        confirmation = self.event_type == "provider_confirmation"
+        if confirmation != bool(self.payload.plan_item_id) or confirmation != bool(self.payload.appointment_at):
+            raise ValueError("Confirmation requires a plan item and appointment time")
+        if self.payload.task_id and not confirmation:
+            raise ValueError("Task reference is for provider confirmation only")
+        return self
+
+
+class Chat(Model):
+    message: Text
+    client_message_id: Id
+
+
+class Action(Model):
+    client_action_id: Id
+
+
+class Confirmation(Action):
+    profile_id: Id
+    task_id: Id
+
+
+class Reset(Model):
+    variant: Variant = "main"
+
+
+class Advance(Model):
+    checkpoint: Literal["next_morning"] = "next_morning"
+
+
+class Review(Model):
+    reason: Annotated[str, Field(max_length=200)] = "manual"
+
+
+class Fact(Model):
+    kind: Literal["episodic", "semantic"]
+    category: Literal["symptom", "routine", "observation"]
+    canonical_key: Id
+    source_excerpt: Text
+    frequency: str | None = Field(default=None, max_length=80)
+    time_window: str | None = Field(default=None, max_length=100)
+    correction_of: Id | None = None
+
+
+class ChatOutput(Model):
+    facts: list[Fact] = Field(max_length=5)
+    reply: Annotated[str, Field(min_length=1, max_length=900)]
+    reply_evidence_ids: list[Id] = Field(max_length=10)
+
+
+class Reference(Model):
+    id: Id
+    role: Literal["clinician_instruction", "patient_report", "possible_context"]
+
+
+class Proposal(Model):
+    kind: Literal["care_gap"]
+    action_type: Literal["arrange_followup"]
+    plan_item_id: Id
+    evidence: list[Reference] = Field(min_length=2, max_length=8)
+
+
+class ReviewOutput(Model):
+    candidates: list[Proposal] = Field(max_length=5)

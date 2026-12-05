@@ -1,0 +1,24 @@
+import pytest
+from fastapi import HTTPException
+
+from app.fixtures import fixture, seed
+from app.store import connect, initialize, insert_event, rows
+
+
+def test_seed_and_immutable_replay(tmp_path):
+    path = tmp_path / "demo.sqlite3"
+    initialize(path)
+    with connect(path) as db:
+        seed(db)
+        assert len(rows(db, "SELECT * FROM profiles")) == 2
+        assert not rows(db, "SELECT * FROM insights")
+        event = fixture("daniel", "abc", "ehr", "Clinic C", "clinical_fact", "2026-04-12T12:00:00Z", "Synthetic record")
+        source, created = insert_event(db, event)
+        assert created
+        assert insert_event(db, event) == (source, False)
+        event.payload.text = "Incompatible replay"
+        with pytest.raises(HTTPException) as error:
+            insert_event(db, event)
+        assert error.value.status_code == 409
+    with connect(path) as db:
+        assert len(rows(db, "SELECT * FROM sources WHERE profile_id='daniel'")) == 3

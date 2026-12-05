@@ -1,0 +1,58 @@
+from datetime import UTC, datetime, timedelta
+
+from .domain import Event
+from .store import MORNING, START, add_memory, encode, insert_event, one, utcnow
+
+PROFILE_DATA = [("sarah", "Sarah Morgan"), ("daniel", "Daniel Morgan")]
+
+
+def fixture(pid, sid, source, name, kind, when, text, **payload):
+    return Event(schema_version=1, profile_id=pid, source_type=source, source_name=name,
+                 external_id=sid, event_type=kind, occurred_at=when, payload={"text": text, **payload})
+
+
+def pollen(pid, when):
+    return fixture(pid, f"pollen-{when[:10]}", "environment", "Simulated regional feed", "environment_observation",
+                   when, "High tree pollen reported for the synthetic New York region.")
+
+
+def seed(db, variant="main", demo=True):
+    # Called only for an owned store. Foreign keys keep the reset ordered and transactional.
+    for table in ("actions", "tasks", "insights", "runs", "messages", "memory", "plans", "sources", "profiles", "settings"):
+        db.execute(f"DELETE FROM {table}")
+    db.execute("INSERT INTO settings VALUES (1,?,?,?)", (START, variant, "demo" if demo else "wall"))
+    for pid, name in PROFILE_DATA:
+        next_review = MORNING if demo else (datetime.now(UTC) + timedelta(minutes=1)).isoformat()
+        db.execute("INSERT INTO profiles VALUES (?,?,?,?,?,?,0)", (pid, "morgan", name, "America/New_York",
+                   "New York", next_review))
+    events = [
+        fixture("sarah", "rec_a_allergy", "ehr", "Hospital A / Allergy", "clinical_fact",
+                "2026-03-12T10:00:00-04:00", "Allergy testing documented tree pollen sensitivity."),
+        fixture("sarah", "rec_a_pcp", "ehr", "Primary care clinic", "clinical_encounter",
+                "2026-04-10T11:00:00-04:00", "Routine primary care visit. No follow-up confirmation in this snapshot."),
+        fixture("daniel", "rec_b_wellness", "ehr", "Family medicine clinic", "clinical_encounter",
+                "2026-04-09T10:00:00-04:00", "Annual wellness visit. Discussed regular physical activity."),
+    ]
+    if variant != "no_care_plan":
+        events.append(fixture("sarah", "rec_a_discharge", "ehr", "Hospital B / Emergency", "care_plan",
+                      "2026-04-08T14:00:00-04:00", "Treated for asthma exacerbation. Arrange follow-up within 7 calendar days. Contact the care team if nighttime symptoms return.",
+                      care_plan_items=[dict(external_item_id="followup-1", action_type="arrange_followup",
+                      instruction="Arrange follow-up within 7 calendar days.", due_date="2026-04-15",
+                      trigger_conditions=["nighttime symptoms return"])]))
+    for event in events:
+        insert_event(db, event, event.external_id)
+    for pid, sid, text in [("sarah", "msg_a_run", "I've started running outside most mornings lately."),
+                           ("daniel", "msg_b_read", "I read a book every evening before bed.")]:
+        ev = fixture(pid, sid, "patient", "Patient conversation", "patient_observation", "2026-04-11T18:00:00-04:00", text)
+        source, _ = insert_event(db, ev, sid)
+        mid = add_memory(db, pid, source, "semantic", "routine", "regular_activity", text, {"extraction": "seeded"}, mid="mem_"+sid)
+        db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,?)",
+                   (sid, pid, "user", text, source["occurred_at"], sid, sid, "seeded", encode({"extracted_memory_ids":[mid]})))
+    if variant == "followup_confirmed":
+        plan = one(db, "SELECT id FROM plans WHERE profile_id='sarah'")
+        ev = fixture("sarah", "provider_a_existing", "mock_provider", "Simulated scheduling desk", "provider_confirmation",
+                     START, "Appointment confirmed for April 15 at 10:30 Eastern.", plan_item_id=plan["id"],
+                     appointment_at="2026-04-15T10:30:00-04:00")
+        record, _ = insert_event(db, ev, ev.external_id)
+        db.execute("UPDATE plans SET resolution_event_id=? WHERE profile_id=? AND id=?", (record["id"], "sarah", plan["id"]))
+    db.execute("UPDATE profiles SET dirty=0")
