@@ -301,7 +301,8 @@ class Service:
 
     def transition(self, pid, tid, action, client_id, expected_revision=None, actor=None, transport="simulated"):
         # A phone approval holds every profile's lock while it dials, so no other approval can take the shared slot.
-        with self.lock(pid), (self.household() if transport == "voice" else ExitStack()), connect(self.path) as db:
+        lock = self.lock(pid)
+        with (self.household() if transport == "voice" else lock), connect(self.path) as db:
             return act(db, pid, tid, action, client_id, expected_revision, actor or pid, self.voice, transport)
 
     def voice_decision(self, pid, tid, actor, client_id, proposed_at=None):
