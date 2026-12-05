@@ -39,10 +39,6 @@ class Service:
                 seed(db, demo=demo)
             elif (state["mode"] == "demo") != demo:
                 raise RuntimeError("Demo and wall-clock modes require separate databases")
-            elif demo and not state["anchor"]:
-                # A synthetic store from before scenario dates followed the real clock: re-anchor it to today.
-                logging.getLogger(__name__).warning("Reseeding a demo store that predates the application clock")
-                seed(db, state["variant"], demo)
             else:
                 existing = {r["id"] for r in db.execute("SELECT id FROM profiles")}
                 if missing := [pid for pid in PROFILES if pid not in existing]:
