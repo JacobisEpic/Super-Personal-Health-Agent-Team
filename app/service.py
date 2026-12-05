@@ -149,7 +149,8 @@ class Service:
                         reply = self.render_reply(output, context, mids)
                         if named and output.facts:
                             reply = ("I did not update memory because this mentions another household member. "
-                                     "Restate it without their name to save it.")
+                                     "If it is only about this profile, restate it without the other name; "
+                                     "anything about them belongs in their own profile.")
                         status = "processed"
                         task = next((t for t in context["tasks"] if t["state"] == "PROPOSED"), None)
                         if output.reply == "coordinate" and output.tools and task:
