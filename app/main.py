@@ -235,9 +235,11 @@ def create_app(path=None, provider=None, demo=None, interval=None, auth=None):
             return visit_summary(db, pid, tid)
 
     @app.post("/v1/demo/slots/{slot_id}/unavailable")
-    def take_slot(slot_id: str):
+    def take_slot(slot_id: str, actor: Actor):
         """Presenter control: simulate another patient booking this time."""
         require_demo()
+        if auth == "required":
+            who(actor)
         with app.state.service.household(), connect(path) as db:
             if not one(db, "SELECT id FROM slots WHERE id=? AND status='open'", (slot_id,)):
                 raise HTTPException(409, "Slot is not open")
@@ -245,9 +247,11 @@ def create_app(path=None, provider=None, demo=None, interval=None, auth=None):
             return {"slot_id": slot_id, "status": "unavailable"}
 
     @app.post("/v1/demo/providers/{provider_id}/status")
-    def provider_status(provider_id: str, body: ProviderStatus):
+    def provider_status(provider_id: str, body: ProviderStatus, actor: Actor):
         """Presenter control: simulate a scheduling system outage and recovery."""
         require_demo()
+        if auth == "required":
+            who(actor)
         with connect(path) as db:
             if not one(db, "SELECT id FROM providers WHERE id=?", (provider_id,)):
                 raise HTTPException(404, "Unknown provider")

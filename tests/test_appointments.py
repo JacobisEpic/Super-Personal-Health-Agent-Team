@@ -102,7 +102,7 @@ def test_changed_availability_and_stale_revision_require_new_review(c):
     task = proposed(c)
     assert approve(c, task["id"], task["revision"], "unchosen").status_code == 409
     first = choose(c, task["id"], "slot_rv_2")
-    c.post("/v1/demo/slots/slot_rv_2/unavailable").raise_for_status()
+    c.post("/v1/demo/slots/slot_rv_2/unavailable", headers=MAYA).raise_for_status()
     assert approve(c, task["id"], first["revision"]).status_code == 409
     second = choose(c, task["id"], "slot_rv_3")
     assert approve(c, task["id"], first["revision"], "old").status_code == 409
@@ -115,15 +115,15 @@ def test_changed_availability_and_stale_revision_require_new_review(c):
 def test_provider_failure_recovers_and_no_availability_is_reported(c):
     task = proposed(c)
     chosen = choose(c, task["id"], "slot_rv_1")
-    c.post("/v1/demo/providers/prov_rivera/status", json={"status": "offline"}).raise_for_status()
+    c.post("/v1/demo/providers/prov_rivera/status", headers=MAYA, json={"status": "offline"}).raise_for_status()
     assert approve(c, task["id"], chosen["revision"]).status_code == 503
     assert c.get(B + "/tasks", headers=MAYA).json()[0]["state"] == "PROPOSED"
     assert c.post(f"{B}/tasks/{task['id']}/coordinate", headers=MAYA).json()["status"] == "provider_unavailable"
-    c.post("/v1/demo/providers/prov_rivera/status", json={"status": "online"}).raise_for_status()
+    c.post("/v1/demo/providers/prov_rivera/status", headers=MAYA, json={"status": "online"}).raise_for_status()
     for slot in ("slot_rv_2", "slot_rv_3", "slot_rv_4"):
-        c.post(f"/v1/demo/slots/{slot}/unavailable").raise_for_status()
+        c.post(f"/v1/demo/slots/{slot}/unavailable", headers=MAYA).raise_for_status()
     assert [o["slot_id"] for o in c.post(f"{B}/tasks/{task['id']}/coordinate", headers=MAYA).json()["options"]] == ["slot_rv_1"]
-    c.post("/v1/demo/slots/slot_rv_1/unavailable").raise_for_status()
+    c.post("/v1/demo/slots/slot_rv_1/unavailable", headers=MAYA).raise_for_status()
     found = c.post(f"{B}/tasks/{task['id']}/coordinate", headers=MAYA).json()
     assert found["status"] == "none_available" and found["options"] == []
 
@@ -167,3 +167,5 @@ def test_missing_identity_fails_closed_everywhere(c):
     for path in ["/v1/profiles", "/v1/household", B + "/sources", B + "/messages", B + "/tasks"]:
         assert c.get(path).status_code == 401
     assert c.post("/v1/demo/advance", json={}).status_code == 401
+    assert c.post("/v1/demo/slots/slot_rv_1/unavailable").status_code == 401
+    assert c.post("/v1/demo/providers/prov_rivera/status", json={"status": "offline"}).status_code == 401
