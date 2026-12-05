@@ -71,6 +71,10 @@ def plan_id(pid, source_name, external_id, item_id):
     return "plan_" + uuid5(NAMESPACE_URL, encode([pid, source_name, external_id, item_id])).hex
 
 
+# Every store created before the application clock was seeded at this fixed instant.
+LEGACY_ANCHOR = "2026-04-13T21:00:00+00:00"
+
+
 def utcnow():
     return clock.real_now().isoformat()
 
@@ -130,8 +134,7 @@ def set_clock(db, when):
 
 def anchor(db):
     """The instant the scenario was seeded. Synthetic records, deadlines and slots are dated relative to it."""
-    state = one(db, "SELECT anchor, clock FROM settings")
-    return datetime.fromisoformat(state["anchor"] or state["clock"])
+    return datetime.fromisoformat(one(db, "SELECT anchor FROM settings")["anchor"])
 
 
 @contextmanager
@@ -159,6 +162,7 @@ def initialize(path):
         for column in ("anchor", "set_at"):
             if column not in columns:
                 db.execute(f"ALTER TABLE settings ADD COLUMN {column} TEXT")
+        db.execute("UPDATE settings SET anchor=? WHERE anchor IS NULL", (LEGACY_ANCHOR,))
 
 
 def add_memory(db, pid, source, kind, category, key, excerpt, value, supersedes=None, mid=None):

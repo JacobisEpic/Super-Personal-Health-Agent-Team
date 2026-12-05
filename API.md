@@ -163,7 +163,7 @@ the simulated desk and voice calls. Rules a client can rely on:
 - Voice calls send ElevenLabs `current_date` and `timezone` from the same clock, in the profile's timezone.
 - With `DEMO_MODE=false` the clock is wall time. Tests pin time with `app.clock.use(...)` (`create_app(now_source=...)`);
   evaluations accept `--as-of`.
-- A demo database created before this contract (no `anchor`) keeps its history and frozen clock until the next reset.
+- A demo database created before this contract (no `anchor`) keeps its history, its original April 13, 2026 anchor and its frozen clock until the next reset.
 
 **Upstream sync.** `POST /v1/demo/sync` pulls due records from the synthetic upstream feed through the same idempotent
 ingestion the worker runs on every tick, then reviews affected profiles. Replays return `created: []`.

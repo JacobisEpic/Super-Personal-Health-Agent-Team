@@ -111,17 +111,21 @@ def test_simulated_confirmation_moves_the_same_clock(c):
     assert state(c)["clock"] == datetime.fromisoformat(before).replace(minute=1).isoformat()
 
 
-def test_legacy_demo_store_keeps_its_history_and_frozen_clock_until_reset(tmp_path, today):
+def test_legacy_demo_store_keeps_its_history_and_frozen_clock_until_reset(tmp_path, fixed_clock):
     path = tmp_path / "old.db"
-    with TestClient(create_app(path, MockModel(), demo=True, interval=3600)):
+    with TestClient(create_app(path, MockModel(), demo=True, interval=3600)):  # Seeded on the old fixed date.
         pass
     with connect(path) as db:
-        db.execute("UPDATE settings SET anchor=NULL, set_at=NULL, clock='2026-04-13T21:00:00+00:00'")
+        db.execute("UPDATE settings SET anchor=NULL, set_at=NULL")
         db.execute("INSERT INTO messages (id, profile_id, role, content, created_at) VALUES ('msg_old', 'raj', 'user', 'kept', '2026-04-13T21:00:00+00:00')")
+    fixed_clock.at = datetime.fromisoformat(TODAY)
     with TestClient(create_app(path, MockModel(), demo=True, interval=3600)) as c:
-        today.advance(hours=1)
-        assert state(c)["clock"] == "2026-04-13T21:00:00+00:00"
+        fixed_clock.advance(hours=1)
+        assert state(c)["clock"] == state(c)["anchor"] == "2026-04-13T21:00:00+00:00"
         assert "kept" in [m["content"] for m in c.get(B + "/messages", headers=MAYA).json()]
+        assert c.post("/v1/demo/advance", headers=MAYA, json={}).json()["clock"] == "2026-04-14T12:00:00+00:00"
+        assert c.get(B + "/tasks", headers=MAYA).json()[0]["due_date"] == "2026-04-28"
+        assert c.post("/v1/demo/sync", headers=MAYA).json()["created"] == []
         c.post("/v1/demo/reset", headers=MAYA, json={}).raise_for_status()
         assert state(c)["clock"] == state(c)["anchor"] == "2026-12-05T15:30:00+00:00"
 
