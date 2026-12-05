@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from .access import MEMBERS, mentioned_members, relationship
 from .context import is_negated, retrieve
 from .domain import ChatOutput, ReviewOutput
-from .coordination import label, seed_directory
+from .coordination import coordinate, label, seed_directory
 from .fixtures import fixture, morning_environment, seed, upstream_due
 from .model import ModelFailure, correction
 from .store import (MORNING, PROFILES, add_memory, connect, encode, initialize, insert_event, now,
@@ -107,7 +107,7 @@ class Service:
                 context = retrieve(db, pid)
             try:
                 with connect(self.path) as db:
-                    mids, evidence = [], []
+                    mids, evidence, found = [], [], None
                     if URGENT.search(body.message):
                         reply, status = SAFETY_REPLY, "safety_routed"
                     else:
@@ -124,8 +124,9 @@ class Service:
                             evidence.extend(t["resolution_event_id"] for t in context["tasks"] if t["resolution_event_id"])
                         active_patient_keys = {f["canonical_key"] for f in context["facts"] if f["source_type"] == "patient"}
                         seen = set()
-                        # Only the patient's own words become patient-reported memory, never a caregiver's.
-                        for fact in output.facts if actor == pid else []:
+                        # A caregiver's first-person words never become the patient's symptoms; their preferences
+                        # and observations about the patient are kept, attributed by the caregiver conversation source.
+                        for fact in (f for f in output.facts if actor == pid or f.category in {"preference", "observation"}):
                             if fact.source_excerpt not in body.message or any(
                                 part and part.lower() not in fact.source_excerpt.lower()
                                 for part in (fact.frequency, fact.time_window)
@@ -145,10 +146,15 @@ class Service:
                                         fact.source_excerpt, {"frequency": fact.frequency,"time_window": fact.time_window}, fact.correction_of))
                         reply = self.render_reply(output, context, mids)
                         status = "processed"
+                        task = next((t for t in context["tasks"] if t["state"] == "PROPOSED"), None)
+                        if output.reply == "coordinate" and output.tools and task:
+                            found = coordinate(db, pid, task["id"], actor)
+                            reply, status = self.render_options(found), "coordinated"
                     if mids:
                         db.execute("UPDATE profiles SET dirty=1 WHERE id=?", (pid,))
                     result = {"message_id": source["id"], "reply": reply, "evidence_ids": evidence,
-                              "extracted_memory_ids": mids, "extraction_status": status, "acting_user": actor}
+                              "extracted_memory_ids": mids, "extraction_status": status, "acting_user": actor,
+                              **({"coordination": found} if found else {})}
                     db.execute("UPDATE messages SET result=?,processing_status=? WHERE profile_id=? AND id=?",
                                (encode(result), status, pid, source["id"]))
                     db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,?)", (uid("reply"), pid, "assistant", reply,
@@ -174,6 +180,25 @@ class Service:
         return result
 
     @staticmethod
+    def render_options(found):
+        p, cov, el, net = found["provider"], found["coverage"], found["eligibility"], found.get("network", {})
+        if p["status"] != "found":
+            return "I could not find a primary care provider in the available records."
+        lines = [f'{p["name"]} at {p["practice"]} is the primary care provider on record.']
+        lines.append(f'Insurance on file: {cov["plan_name"]} (member {cov["member_ref_masked"]}). Simulated eligibility: '
+                     f'{el["status"]}. Simulated network check: {net.get("status", "unknown").replace("_", " ")}.'
+                     if cov["status"] == "on_file" else "No insurance information is on file, so coverage could not be checked.")
+        if found["status"] == "provider_unavailable":
+            return " ".join(lines + ["The simulated scheduling system is unavailable right now. Nothing was requested; try again shortly."])
+        if not found["options"]:
+            return " ".join(lines + ["No appointments are open before the due date. I can check again later."])
+        if any(o["matches_preference"] for o in found["options"]):
+            lines.append("Following the remembered preference: " + found["preferences"][0]["content"])
+        lines.append("Options: " + "; ".join(o["label"] + (" (matches preference)" if o["matches_preference"] else "")
+                                            for o in found["options"]) + ". Choose one to review the exact request before anything is sent.")
+        return " ".join(lines)
+
+    @staticmethod
     def render_reply(output, context, mids):
         if output.reply == "recall" and output.reply_evidence_ids:
             excerpts = [(q.source_id, q.excerpt) for q in output.quotations] or [
@@ -182,6 +207,8 @@ class Service:
         if output.reply == "care_status" and context["tasks"]:
             return "\n".join(f'Follow-up arrangement due {t["due_date"]}: {t["state"].lower()}.'
                              for t in context["tasks"])
+        if mids and output.facts and output.facts[0].category == "preference":
+            return "Got it. I'll remember that preference and use it when arranging appointments."
         if mids:
             return "I saved your report in your patient memory. You can inspect its source below."
         if output.reply in {"unknown", "recall", "care_status"}:

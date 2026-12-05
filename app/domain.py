@@ -111,7 +111,7 @@ class Review(Model):
 
 class Fact(Model):
     kind: Literal["episodic", "semantic"]
-    category: Literal["symptom", "routine", "observation"]
+    category: Literal["symptom", "routine", "observation", "preference"]
     canonical_key: Id
     source_excerpt: Text
     frequency: str | None = Field(default=None, max_length=80)
@@ -126,9 +126,12 @@ class Quotation(Model):
 
 class ChatOutput(Model):
     facts: list[Fact] = Field(max_length=5)
-    reply: Literal["recall", "recorded", "unknown", "care_status", "acknowledge"]
+    reply: Literal["recall", "recorded", "unknown", "care_status", "acknowledge", "coordinate"]
     reply_evidence_ids: list[Id] = Field(max_length=10)
     quotations: list[Quotation] = Field(default_factory=list, max_length=5)
+    # Read-only tools the model asks the runtime to run for an open follow-up. The runtime validates and executes them.
+    tools: list[Literal["get_primary_care_provider", "get_insurance_coverage", "check_eligibility", "check_network",
+                        "get_scheduling_preferences", "find_appointments"]] = Field(default_factory=list, max_length=6)
 
 
 class Reference(Model):

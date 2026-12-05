@@ -8,6 +8,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from .context import matches_trigger
+from .coordination import READ_TOOLS
 from .domain import ChatOutput, ReviewOutput
 
 
@@ -23,6 +24,8 @@ observations and routines explicitly reported in this message. Questions and neg
 Copy a literal excerpt and literal frequency/time-window text, or use null. Assign a short snake_case canonical_key (letters, digits, underscores, hyphens only, no spaces). Use the smallest excerpt that preserves the meaning, polarity and time qualifiers.
 For explicit corrections, including a withdrawal, reference the matching active patient memory ID and reuse its key.
 Preserve the entire negation when a patient withdraws an earlier report.
+Extract stated scheduling or communication preferences as category preference (for example morning_appointments).
+If the user asks for help arranging an open proposed follow-up, use reply coordinate and list the read-only tools needed.
 Do not supersede a clinical fact. Select reply intent and SOURCE IDs (not memory IDs) supporting a concise answer:
 recall for a supported question, care_status for a care task, unknown for missing information,
 recorded for new observations, acknowledge otherwise. For recall, compose an extractive answer:
@@ -62,6 +65,9 @@ class MockModel:
         text = message.lower()
         words = normalized(text)
         facts, ids = [], []
+        if any(t["state"] == "PROPOSED" for t in context["tasks"]) and re.search(
+                r"\b(book|schedule|arrange|set up|make)\b.*\b(appointment|visit|follow-?up|it)\b|\bhelp\b.*\b(book|schedule|arrange)", text):
+            return ChatOutput(facts=[], reply="coordinate", reply_evidence_ids=[], tools=list(READ_TOOLS))
         if "?" in text or re.match(r"^(what|when|which|do i|tell me|remind me)", text):
             def score(f):
                 return len(words & normalized(f["content"] + " " + f["canonical_key"] + " " + f["category"]))
@@ -70,6 +76,11 @@ class MockModel:
             intent = "recall" if ids else "unknown"
             if context["tasks"] and words.intersection({"task", "tasks", "follow", "appointment", "action"}):
                 intent = "care_status"
+        elif re.search(r"\b(prefers?|preferred|works best|can(?:not|'t|’t) do)\b", text):
+            when = next((w for w in ("morning", "afternoon", "evening") if w in text), None)
+            facts.append(dict(kind="semantic", category="preference", canonical_key=f"{when}_appointments" if when else "scheduling",
+                              source_excerpt=message, frequency=None, time_window=None, correction_of=None))
+            intent = "recorded"
         else:
             symptom = next((w for w in ("cough", "headache", "nausea", "fatigue", "pain", "rash") if w in words), None)
             prior = None
