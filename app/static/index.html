@@ -2,72 +2,68 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#183c35">
-  <meta name="description" content="A synthetic household care coordination workspace.">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#f9f8f2">
+  <meta name="description" content="STAR, a personal health companion for your household.">
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/static/styles.css">
-  <title>Continuum | Care workspace</title>
+  <title>STAR | Health companion</title>
   <script defer src="/static/app.js"></script>
 </head>
 <body>
-  <header class="topbar">
-    <div class="top-inner">
-      <a class="brand" href="#main"><span class="brandmark" aria-hidden="true"></span>Continuum</a>
-      <span class="badge synthetic">Synthetic demo</span>
-      <label class="profile-picker"><span>Acting as</span><select id="actor" aria-label="Acting user (simulated)" disabled></select></label>
-      <label class="profile-picker next"><span>Patient profile</span><select id="profile" aria-label="Household profile" disabled></select></label>
-    </div>
+  <a class="skip" href="#title">Skip to conversation</a>
+  <header class="mobile-bar">
+    <span class="brand"><span class="mark" aria-hidden="true">✳</span> STAR</span>
+    <button id="menu-button" aria-haspopup="dialog">Menu</button>
   </header>
-  <main id="main" class="page">
-    <div class="masthead">
-      <div><h1 id="heading">Care workspace</h1><div class="meta"><span id="model">Connecting</span><span class="divider">/</span><span id="worker">Checking worker</span></div></div>
-      <div class="clock-block"><span class="eyebrow" id="clock-label">Demo clock</span><time id="clock">Loading</time><a class="controls-link" href="#controls" id="controls-link" hidden>Demo controls ↓</a></div>
+  <aside id="rail" aria-label="Workspace">
+    <div class="rail-top">
+      <div class="brand"><span class="mark" aria-hidden="true">✳</span> STAR</div>
+      <p class="brand-sub">Personal health companion</p>
     </div>
-    <nav class="mobile-nav" aria-label="Workspace panels">
-      <a href="#companion">Chat</a><a href="#sources">Records</a><a href="#memory-panel">Memory</a><a href="#inbox">Insights</a><a href="#care">Actions</a>
+    <nav aria-label="Main navigation" id="navigation">
+      <button data-view="conversation" aria-current="page">Conversation</button>
+      <button data-view="records">Health records</button>
+      <button data-view="memory">What STAR remembers</button>
+      <button data-view="family">Family &amp; access</button>
     </nav>
-    <div id="access" class="access-strip" aria-label="Household permissions"></div>
-    <div id="notice" class="notice" role="status" hidden></div>
-    <div class="workspace">
-      <div class="left-column">
-        <section class="panel" id="sources">
-          <div class="section-title"><h2>Connected records</h2><span class="count" id="record-count"></span></div>
-          <div id="records"></div>
+    <div class="rail-foot"><button id="presenter-button">Presenter tools</button><span id="actor-caption"></span></div>
+  </aside>
+  <main id="main">
+    <header class="context">
+      <button id="family-button" class="person" aria-haspopup="dialog" disabled>
+        <span id="initials" class="avatar" aria-hidden="true">·</span>
+        <span><small id="relationship">Viewing</small><strong id="patient-name">Loading family…</strong></span>
+        <span aria-hidden="true" class="chevron">⌄</span>
+      </button>
+      <span id="disclosure">Fictional demo</span>
+    </header>
+    <div id="scroll" tabindex="-1">
+      <div class="page">
+        <h1 id="title" tabindex="-1">Your conversation</h1>
+        <section id="conversation" aria-label="Conversation">
+          <div id="thread"></div>
         </section>
-        <section class="panel" id="timeline-panel">
-          <div class="section-title"><h2>Health timeline</h2></div>
-          <div id="timeline"></div>
-        </section>
-      </div>
-      <div class="middle-column">
-        <section class="panel companion" id="companion">
-          <div class="companion-head"><span class="compass" aria-hidden="true">✳</span><div><h2>Care companion</h2><span class="companion-mode" id="companion-mode">Patient conversation</span></div></div>
-          <div id="messages" aria-label="Conversation"></div>
-          <form id="chat-form">
-            <label class="sr-only" for="message">Message the care companion</label>
-            <textarea id="message" rows="2" maxlength="4000" placeholder="Share a symptom, routine, or question…"></textarea>
-            <div class="composer-actions"><button class="text-btn" type="button" id="example">Use demo message</button><button class="primary" type="submit">Send <span aria-hidden="true">↑</span></button></div>
-          </form>
-        </section>
-        <section class="panel" id="memory-panel"><div class="section-title"><h2>Patient memory</h2><span class="count" id="memory-count"></span></div><div id="memory"></div></section>
-      </div>
-      <div class="right-column">
-        <section class="panel inbox-panel" id="inbox"><div class="section-title"><h2>Agent inbox</h2><span class="count" id="inbox-count"></span></div><div id="insights"></div></section>
-        <section class="panel" id="care"><div class="section-title"><h2>Care actions</h2><span class="count" id="task-count"></span></div><div id="tasks"></div></section>
-        <section class="panel" id="activity-panel"><div class="section-title"><h2>Review activity</h2></div><div id="runs"></div></section>
+        <section id="secondary" hidden></section>
       </div>
     </div>
-    <section class="demo-controls" id="controls" hidden>
-      <div class="section-title"><h2>Demo controls</h2><span class="muted" id="variant-name"></span></div>
-      <div class="control-row">
-        <button class="primary" id="advance">Advance to next morning</button>
-        <button id="review">Run review</button><button id="inject">Inject environment event</button>
-        <form id="reset-form"><label for="variant" class="sr-only">Reset dataset variant</label><select id="variant"><option value="main">Main dataset</option><option value="no_care_plan">No care plan</option><option value="no_pollen">No pollen</option><option value="followup_confirmed">Already confirmed</option></select><button type="submit">Reset dataset</button></form>
-      </div>
-    </section>
-    <footer><span>Fictional records and simulated provider actions.</span><a href="/docs">API documentation ↗</a></footer>
+    <div class="dock">
+      <div id="notice" role="status"></div>
+      <form id="chat-form">
+        <label for="message" class="sr-only" id="composer-label">Message STAR</label>
+        <textarea id="message" rows="1" maxlength="4000" placeholder="Message STAR…" disabled></textarea>
+        <button id="send" class="send" aria-label="Send message" disabled><span aria-hidden="true">↑</span></button>
+      </form>
+    </div>
   </main>
-  <dialog id="source-dialog" aria-labelledby="dialog-title"><div class="dialog-bar"><span class="eyebrow">Source record</span><button id="close-source" aria-label="Close source record">Close</button></div><div id="source-detail"></div></dialog>
+  <dialog id="sheet" aria-labelledby="sheet-title">
+    <header class="dialog-head"><div><small id="sheet-person"></small><h2 id="sheet-title"></h2></div><button class="close" aria-label="Close dialog">×</button></header>
+    <div id="sheet-body"></div>
+    <div id="sheet-notice" role="status"></div>
+  </dialog>
+  <dialog id="source" aria-labelledby="source-title">
+    <header class="dialog-head"><div><small id="source-person"></small><h2 id="source-title">Source record</h2></div><button class="close" aria-label="Close source">×</button></header>
+    <div id="source-body"></div>
+  </dialog>
 </body>
 </html>
