@@ -109,7 +109,9 @@ Voice is an optional transport for one explicitly approved appointment request (
 
 - The agent's prompt reads `{{scheduling_preferences}}`; the adapter sends it alongside `preferred_window` (the approved time, with its year).
 - The agent collects `scheduling_status` (`scheduled`, `no_availability`, `need_to_call_back`, `referred_to_portal`, `failed`), `confirmed_date`, `confirmed_time`, `confirmed_provider` and `clinic_notes`. `collected()` maps these onto the adapter's fields; only `scheduled` counts as confirmed.
-- `confirmed_time` may be 12-hour ("9:00 AM"). The agent collects no timezone, so the request's zone applies. If no year was spoken on the call and the collected date is outside the authorized range, it is read as the next occurrence of that month and day.
+- The agent published on 2026-12-05 collects both sets (12 fields). When the adapter's own names are present they are used and the `confirmed_*` set is ignored.
+- `confirmed_time` may be 12-hour ("9:00 AM"). A timezone is rarely spoken, so `appointment_timezone` comes back null (or is not collected): the request's zone then applies. A stated zone must be valid and match.
+- `analysis.call_successful` follows the agent's evaluation criteria in ElevenLabs. `failure` blocks a confirmation (`analysis_marked_call_failed`), so a criterion the agent's prompt cannot satisfy makes every call unconfirmed. If no year was spoken on the call and the collected date is outside the authorized range, it is read as the next occurrence of that month and day.
 
 ### Real calendar
 

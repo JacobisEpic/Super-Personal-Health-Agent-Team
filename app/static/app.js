@@ -370,7 +370,7 @@ function renderUpdate(task, insight, confirmation, message) {
     if (task?.voice?.conversation_id) row.append(callDetails(task));
   } else if (task?.state === "REQUESTED") {
     const voice = task.voice;
-    row.append(node("h3", stages[task.stage] || stages.waiting), p(voice?.state === "follow_up" ? "The call to the office ended without a confirmed appointment for " + name() + "." : message?.content || "A simulated appointment request was recorded for " + name() + "."));
+    row.append(node("h3", stages[task.stage] || stages.waiting), p(voice?.state === "follow_up" ? "The call to the office ended without a confirmed appointment for " + name() + "." : voice?.state === "pending" && task.stage === "waiting" ? "The call has ended. I'm checking what the office confirmed for " + name() + "." : message?.content || "A simulated appointment request was recorded for " + name() + "."));
     if (voice?.state === "needs_approval") {
       row.append(p("The office offered " + voice.proposed_label + ". It is not saved until you approve it."));
       if (mayAct()) row.append(actions(

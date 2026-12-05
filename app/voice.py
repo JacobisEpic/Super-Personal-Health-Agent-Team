@@ -513,8 +513,10 @@ def evaluate(conversation, request, started, agent_id=None):
     at = _clock(data.get("appointment_time"))
     if not at:
         reasons.append("invalid_or_missing_time")
-    # An agent that collects no timezone is calling a local office: the request's zone applies.
-    zone = _zone(data.get("appointment_timezone")) if "appointment_timezone" in data else request.timezone
+    # A timezone is rarely said on a call to a local office. When none was collected the request's zone applies;
+    # one that was stated must be valid and must match.
+    stated = _text(data.get("appointment_timezone"))
+    zone = _zone(stated) if stated else request.timezone
     if not zone:
         reasons.append("invalid_or_missing_timezone")
     elif zone != request.timezone:

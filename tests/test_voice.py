@@ -399,3 +399,32 @@ def test_a_spoken_year_that_differs_from_the_request_is_not_confirmed():
                                                                 "data_collection_results": collection(**live)}),
                        REQUEST, STARTED, "agent_star")
     assert outcome.status == "review_required" and "date_outside_authorized_range" in outcome.reasons
+
+
+LIVE_12 = dict(appointment_confirmed=True, appointment_date="2026-12-07", appointment_time="09:30", appointment_timezone=None,
+               clinic_notes=None, confirmation_reference=None, confirmed_date="2026-12-07", confirmed_provider="Dr. Morgan",
+               confirmed_time="09:30 AM", failure_reason=None, provider_name="Dr. Morgan", scheduling_status="scheduled")
+
+
+def test_published_agent_null_timezone_uses_the_request_zone_but_a_stated_zone_must_match():
+    """Shape of the first live call through the published agent: both field sets, timezone null."""
+    def run(**changes):
+        results = collection(**{**LIVE_12, **changes})
+        return evaluate(conversation(analysis={"call_successful": "success", "data_collection_results": results}),
+                        REQUEST, STARTED, "agent_star")
+    outcome = run()
+    assert outcome.status == "confirmed" and str(outcome.appointment_at) == "2026-12-07 09:30:00-05:00"
+    assert run(appointment_timezone="America/Chicago").reasons == ["timezone_outside_authorized"]
+    assert run(appointment_timezone="Mars/Base").reasons == ["invalid_or_missing_timezone"]
+
+
+def test_a_bare_yes_on_a_call_the_provider_marked_failed_is_not_a_confirmation():
+    """The first live call: the receptionist said only "Yes." and hung up; ElevenLabs marked the call failed."""
+    turns = [{"role": "agent", "message": "Can I book Raj Patel for Monday, December 7, 2026 at 9:30 AM with Dr. Morgan?"},
+             {"role": "user", "message": "Yes."}, {"role": "agent", "message": "Great, thank..."},
+             {"role": "user", "message": "It's always."}]
+    outcome = evaluate(conversation(transcript=turns, analysis={"call_successful": "failure",
+                                                                "data_collection_results": collection(**LIVE_12)}),
+                       REQUEST, STARTED, "agent_star")
+    assert outcome.status == "review_required"
+    assert outcome.reasons == ["analysis_marked_call_failed", "no_explicit_receptionist_confirmation"]
