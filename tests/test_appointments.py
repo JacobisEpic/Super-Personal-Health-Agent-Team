@@ -100,6 +100,7 @@ def test_full_appointment_flow_with_remembered_preference(c):
 
 def test_changed_availability_and_stale_revision_require_new_review(c):
     task = proposed(c)
+    assert approve(c, task["id"], task["revision"], "unchosen").status_code == 409
     first = choose(c, task["id"], "slot_rv_2")
     c.post("/v1/demo/slots/slot_rv_2/unavailable").raise_for_status()
     assert approve(c, task["id"], first["revision"]).status_code == 409

@@ -18,7 +18,7 @@ PROVIDERS = {
     "prov_chen": {"name": "Dr. Lily Chen", "practice": "Primary care clinic", "specialty": "Primary care",
                   "provider_ref": "SYN-NPI-1002", "networks": ["synthetic-ppo"], "record": "rec_a_pcp"},
 }
-PCP = {"raj": "prov_rivera", "maya": "prov_rivera", "sarah": "prov_chen"}
+PCP = {"raj": "prov_rivera", "maya": "prov_rivera"}
 # A structured stand-in for an insurance card on file. A card does not establish eligibility or network status.
 COVERAGE = {
     "raj": {"plan_id": "synthetic-silver-hmo", "plan_name": "Synthetic Medicare Advantage Silver HMO",

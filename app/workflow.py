@@ -5,7 +5,7 @@ from hashlib import sha256
 from fastapi import HTTPException
 
 from .context import citation, matches_trigger
-from .coordination import submit_request
+from .coordination import PCP, submit_request
 from .store import add_memory, encode, now, one, rows, scoped, uid
 
 
@@ -125,8 +125,9 @@ def act(db, pid, tid, action, client_id, expected_revision=None, actor="patient"
         raise HTTPException(409, "The proposed request changed. Inspect the updated draft before approving.")
     if action == "APPROVED" and not task["evidence_current"]:
         raise HTTPException(409, "Patient evidence changed. Review the updated report before approving.")
-    if action == "APPROVED" and not one(db, "SELECT task_id FROM requests WHERE task_id=?", (tid,)) and \
-            one(db, "SELECT id FROM tool_calls WHERE profile_id=? AND task_id=? LIMIT 1", (pid, tid)):
+    # Where a simulated scheduling directory covers the patient, consent is given for a specific chosen appointment.
+    if action == "APPROVED" and task["action_type"] == "arrange_followup" and PCP.get(pid) and \
+            not one(db, "SELECT task_id FROM requests WHERE task_id=?", (tid,)):
         raise HTTPException(409, "Choose an appointment option to prepare the request before approval.")
     request = submit_request(db, pid, tid, actor) if action == "APPROVED" else None
     audit(db, pid, tid, action, actor, client_id)
