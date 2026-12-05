@@ -48,7 +48,7 @@ class VoiceTransport:
         at = datetime.fromisoformat(request["starts_at"]).astimezone(ZoneInfo(zone))
         return AppointmentRequest(
             patient_name=shared["patient"][:80], provider_name=PROVIDERS[request["provider_id"]]["name"],
-            appointment_reason=shared["reason"][:200], preferred_window=f'{shared["appointment"]}, {at.year}',
+            appointment_reason=shared["reason"][:200], preferred_window=f"{at:%A}, {at:%B} {at.day}, {at.year} at {at:%I:%M %p}".replace(" 0", " "),
             caregiver_name=shared["requested_by"][:80], timezone=zone, current_date=today, earliest_date=today,
             latest_date=today + timedelta(days=365), weekdays_only=False, earliest_time=time(0), latest_time=time(23, 59))
 
