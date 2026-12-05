@@ -43,8 +43,8 @@ Model context includes up to 24 episodic, 12 semantic and 16 clinical facts, six
 The source inspector can still show the complete original record.
 
 Each source stores its event time and wall-clock ingestion time.
-The dataset starts April 13, 2026 at 5 p.m. Eastern.
-The next demo checkpoint is April 14 at 8 a.m. Eastern.
+The dataset is anchored to the real current time when it is seeded or reset, and every synthetic record, deadline and appointment opening is dated relative to that anchor (`app/clock.py`).
+Demo time keeps running from the anchor; the next demo checkpoint is 8 a.m. Eastern the next day.
 Calendar deadlines stay local dates, event and review times use UTC, and the UI displays Eastern time.
 Wall-clock mode coalesces new inputs per profile, performs an initial scheduled review after one minute and continues at 8 a.m. Eastern on subsequent days.
 

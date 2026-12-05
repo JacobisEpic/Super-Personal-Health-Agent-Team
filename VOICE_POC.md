@@ -81,6 +81,8 @@ Values from the call are never filled in or guessed.
 
 ## STAR integration
 
+`current_date` and `timezone` come from the STAR application clock (`now(db)` in the profile's timezone), the same clock that dated the appointment options; `earliest_date` for outcome validation is that same date. The standalone scripts use the real current date.
+
 Voice is an optional transport for one explicitly approved appointment request (`app/voice_transport.py`). The simulated desk stays the default and is unchanged.
 
 1. **Approval.** `POST /v1/profiles/{pid}/tasks/{tid}/approve` accepts `"transport": "voice"` (default `"simulated"`). Voice is refused with 409 unless `VOICE_CALL_ENABLED=true` and the configuration is complete, and requires a prepared appointment.

@@ -1,10 +1,11 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from time import monotonic, sleep
 
 from fastapi.testclient import TestClient
 import pytest
 
+from app import clock
 from app.fixtures import fixture
 from app.main import create_app
 from app.model import MockModel, ModelFailure
@@ -201,7 +202,7 @@ def test_wall_clock_worker_independent(tmp_path):
         assert c.get(BASE+"/tasks").json()[0]["state"] == "PROPOSED"
         assert c.get(BASE+"/agent/runs").json()[0]["trigger_type"] == "event"
         with connect(c.app.state.service.path) as db:
-            db.execute("UPDATE profiles SET next_review=? WHERE id='sarah'", ((datetime.now(UTC)-timedelta(seconds=2)).isoformat(),))
+            db.execute("UPDATE profiles SET next_review=? WHERE id='sarah'", ((clock.real_now()-timedelta(seconds=2)).isoformat(),))
         while monotonic() < deadline and c.get(BASE+"/agent/runs").json()[0]["trigger_type"] != "scheduled":
             sleep(.05)
         assert c.get(BASE+"/agent/runs").json()[0]["initiator"] == "worker"

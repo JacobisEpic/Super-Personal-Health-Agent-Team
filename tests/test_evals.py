@@ -96,3 +96,14 @@ def test_judge_endpoint_never_receives_the_evaluated_provider_key(monkeypatch):
         judge.Judge()
     monkeypatch.delenv("JUDGE_BASE_URL")
     assert judge.Judge().key == "provider-key"
+
+
+def test_outcomes_do_not_depend_on_the_scenario_date(tmp_path):
+    outcomes = []
+    for when in ("2026-04-13T21:00:00+00:00", "2026-12-05T14:30:00+00:00", "2027-02-26T22:00:00+00:00"):
+        out = tmp_path / when[:10]
+        run.main(["--as-of", when, "--out", str(out)])
+        results = [json.loads(line) for line in next(out.glob("*-mock.jsonl")).read_text().splitlines()]
+        assert {r["as_of"] for r in results} == {when}
+        outcomes.append({r["id"]: r["failure_categories"] for r in results})
+    assert outcomes[0] == outcomes[1] == outcomes[2]

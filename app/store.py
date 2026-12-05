@@ -1,22 +1,21 @@
 import json
 import sqlite3
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from fastapi import HTTPException
 
+from . import clock
 from .access import MEMBERS
 
-START = "2026-04-13T21:00:00+00:00"
-MORNING = "2026-04-14T12:00:00+00:00"
 PROFILES = tuple(MEMBERS)
 JSON_FIELDS = {"payload", "structured_value", "trigger_conditions", "evidence", "result",
                "retrieved_source_ids", "insight_ids", "task_ids", "reply_evidence_ids", "arguments", "shared",
                "call_request", "reasons", "outcome"}
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS settings (singleton INTEGER PRIMARY KEY CHECK(singleton=1), clock TEXT, variant TEXT, mode TEXT);
+CREATE TABLE IF NOT EXISTS settings (singleton INTEGER PRIMARY KEY CHECK(singleton=1), clock TEXT, variant TEXT, mode TEXT, anchor TEXT, set_at TEXT);
 CREATE TABLE IF NOT EXISTS profiles (id TEXT PRIMARY KEY, household_id TEXT, display_name TEXT, timezone TEXT, demo_region TEXT, next_review TEXT, dirty INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sources (
  id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id), source_type TEXT, source_name TEXT,
@@ -73,7 +72,7 @@ def plan_id(pid, source_name, external_id, item_id):
 
 
 def utcnow():
-    return datetime.now(UTC).isoformat()
+    return clock.real_now().isoformat()
 
 
 def utc(value):
@@ -114,8 +113,25 @@ def scoped(db, table, pid, rid):
 
 
 def now(db):
+    """Authoritative application time: real time, or in demo mode the demo clock, which runs from where it was last set."""
     state = one(db, "SELECT * FROM settings")
-    return state["clock"] if state["mode"] == "demo" else utcnow()
+    if state["mode"] != "demo":
+        return utcnow()
+    if not state["set_at"]:
+        return state["clock"]
+    elapsed = max(clock.real_now() - datetime.fromisoformat(state["set_at"]), timedelta(0))
+    return (datetime.fromisoformat(state["clock"]) + elapsed).astimezone(UTC).isoformat()
+
+
+def set_clock(db, when):
+    """Move the demo clock to `when`; it keeps running in real time from there."""
+    db.execute("UPDATE settings SET clock=?,set_at=?", (when, utcnow()))
+
+
+def anchor(db):
+    """The instant the scenario was seeded. Synthetic records, deadlines and slots are dated relative to it."""
+    state = one(db, "SELECT anchor, clock FROM settings")
+    return datetime.fromisoformat(state["anchor"] or state["clock"])
 
 
 @contextmanager
@@ -139,6 +155,10 @@ def initialize(path):
         db.execute("PRAGMA application_id=1129270868")
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
+        columns = {r[1] for r in db.execute("PRAGMA table_info(settings)")}
+        for column in ("anchor", "set_at"):
+            if column not in columns:
+                db.execute(f"ALTER TABLE settings ADD COLUMN {column} TEXT")
 
 
 def add_memory(db, pid, source, kind, category, key, excerpt, value, supersedes=None, mid=None):

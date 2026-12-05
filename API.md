@@ -102,13 +102,14 @@ List routes below a profile accept a bounded `limit` from 1 to 100.
 | GET | `P/tasks` | State, clinician due date, draft, evidence, audit events, request and resolution IDs. |
 | POST | `P/tasks/{task_id}/approve` | `client_action_id`. Send the displayed task’s optional `expected_revision` to reject a changed draft. Approval and simulated request commit atomically. |
 | POST | `P/tasks/{task_id}/dismiss` | `client_action_id`. Dismisses a proposed action. |
-| GET | `/v1/demo/state` | Simulated clock, variant, model and worker status. |
+| GET | `/v1/demo/state` | Application `clock`, scenario `anchor`, `timezone`, variant, model and worker status. |
 | POST | `/v1/demo/reset` | Optional `variant` of `main`, `no_care_plan`, `no_pollen` or `followup_confirmed`. Resets all household profiles. |
 | POST | `/v1/demo/environment/{profile_id}` | Injects one replay-safe synthetic environmental source at the current demo time. |
 | POST | `/v1/demo/advance` | Empty object or `{"checkpoint":"next_morning"}`. Returns clock, injected event IDs and scheduled run results (each with `profile_id`). With `X-Acting-User`, only accessible profiles' runs and events are listed. |
 | POST | `/v1/demo/confirm` | `profile_id`, `task_id`, `client_action_id`. Returns task state, confirmation source and audit trail. |
 
 Demo endpoints require `DEMO_MODE=true`.
+The demo clock starts at the real current time on reset, keeps running, and only moves forward; see the clock contract in [docs/integration.md](docs/integration.md).
 The clock advance drains due reviews synchronously.
 Repeated clicks on the same checkpoint do no additional scheduled work.
 For normal wall-clock runs set `DEMO_MODE=false`.
@@ -145,6 +146,24 @@ confirming need `act` (403 "not authorized to act"). `GET /v1/household` returns
 | Maya Patel (account owner) | view, act | view, act | none |
 | Sarah Morgan | none | none | view only |
 | Leo Patel | none | self only | none |
+
+**Application clock.** One clock serves every path: reviews, the worker, sync, appointment search and validation,
+the simulated desk and voice calls. Rules a client can rely on:
+
+- `GET /v1/demo/state` returns `clock` (authoritative now, UTC ISO 8601), `anchor` (when the scenario was seeded) and
+  `timezone` (`America/New_York`). Display times in that zone; do not use the browser clock for scenario dates.
+- `POST /v1/demo/reset` re-anchors the scenario to the real current time. Records, discharge and follow-up deadlines,
+  wearable readings, upstream records and appointment openings are dated relative to that anchor (for example, Sarah's
+  discharge follow-up is due two days later and Raj's PCP recheck 14 days after the cardiology note).
+- Demo time keeps running in real time from the last change. `POST /v1/demo/advance` jumps to 8 a.m. Eastern the next
+  day (or stays put if already later); `POST /v1/demo/confirm` moves it forward one minute. It never moves backward,
+  and the host clock is never changed.
+- `options[]` from `/coordinate` only contains openings strictly after `clock`, on weekdays, before the task due date.
+  `/request` and `/approve` return 409 for an opening that has since passed.
+- Voice calls send ElevenLabs `current_date` and `timezone` from the same clock, in the profile's timezone.
+- With `DEMO_MODE=false` the clock is wall time. Tests pin time with `app.clock.use(...)` (`create_app(now_source=...)`);
+  evaluations accept `--as-of`.
+- A demo database created before this contract (no `anchor`) is reseeded to today on startup.
 
 **Upstream sync.** `POST /v1/demo/sync` pulls due records from the synthetic upstream feed through the same idempotent
 ingestion the worker runs on every tick, then reviews affected profiles. Replays return `created: []`.

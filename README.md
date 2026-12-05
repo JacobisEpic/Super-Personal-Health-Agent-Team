@@ -51,7 +51,7 @@ uv run --locked --env-file .env python -m uvicorn app.main:app --host 127.0.0.1 
 | `LLM_API_KEY` | Provider credential. The adapter also accepts an exported `OPENAI_API_KEY`. |
 | `LLM_BASE_URL` | Defaults to `https://api.openai.com/v1`. The adapter appends `/chat/completions`. |
 | `LLM_TIMEOUT` | Per-request socket timeout in seconds, clamped to 1 through 90. Default 25. |
-| `DEMO_MODE` | `true` uses the persisted demonstration clock. `false` runs synthetic profiles against wall time in a separate database and disables the demo endpoints. |
+| `DEMO_MODE` | `true` uses the demonstration clock: it starts at the real current time (America/New_York) on reset and can be advanced to the next morning. `false` runs synthetic profiles against wall time in a separate database and disables the demo endpoints. |
 | `WORKER_INTERVAL` | Worker polling interval in seconds, default 2. |
 | `CORS_ORIGINS` | Optional comma-separated list of exact development frontend origins. Same-origin requests need no setting. |
 

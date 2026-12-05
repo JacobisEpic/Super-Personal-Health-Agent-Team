@@ -13,7 +13,7 @@ from fastapi import HTTPException
 
 from .coordination import PROVIDERS, label
 from .fixtures import fixture
-from .store import connect, encode, now, one, profile, rows, uid, utcnow
+from .store import connect, encode, now, one, profile, rows, set_clock, uid, utcnow
 from .voice import (AppointmentRequest, CallLedger, CallStarted, VoiceAmbiguous, VoiceClient, VoiceConfig, VoiceDuplicate,
                     VoiceError, analysis_ready, evaluate, mask, place_call)
 from .store import insert_event
@@ -144,7 +144,7 @@ def confirm(db, pid, task, call, appointment_at, summary):
     db.execute("SAVEPOINT voice_confirm")
     try:
         if when > now(db):
-            db.execute("UPDATE settings SET clock=?", (when,))
+            set_clock(db, when)
         event = fixture(pid, f'voice-{call["conversation_id"]}', "mock_provider", VOICE_SOURCE, "provider_confirmation",
                         when, text, task_id=task["id"], plan_item_id=task["plan_item_id"], appointment_at=appointment_at)
         source, _ = insert_event(db, event)

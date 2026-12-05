@@ -23,6 +23,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from . import clock as app_clock
+
 API_BASE = "https://api.elevenlabs.io"
 OUTBOUND_PATH = "/v1/convai/twilio/outbound-call"
 CONVERSATION_PATH = "/v1/convai/conversations/{}"
@@ -155,7 +157,7 @@ class AppointmentRequest(Strict):
 def demo_request(today=None):
     """The fixed fictional scenario used by the smoke test and demo page."""
     zone = "America/New_York"
-    today = today or datetime.now(ZoneInfo(zone)).date()
+    today = today or app_clock.local(app_clock.real_now()).date()
     return AppointmentRequest(patient_name="Raj Patel", provider_name="Dr. Morgan",
                               appointment_reason="Routine clinician-requested follow-up", preferred_window="Weekday mornings",
                               caregiver_name="Maya Patel", timezone=zone, current_date=today,
@@ -509,13 +511,13 @@ class CallLedger:
             data = self._read()
             if key in data:
                 raise VoiceDuplicate(f"A call was already initiated for {key} (state: {data[key]['state']})")
-            data[key] = {"state": "initiating", "at": datetime.now().astimezone().isoformat()}
+            data[key] = {"state": "initiating", "at": app_clock.local(app_clock.real_now()).isoformat()}
             self._write(data)
 
     def update(self, key, **fields):
         with self._locked():
             data = self._read()
-            data[key] = {**data.get(key, {}), **fields, "at": datetime.now().astimezone().isoformat()}
+            data[key] = {**data.get(key, {}), **fields, "at": app_clock.local(app_clock.real_now()).isoformat()}
             self._write(data)
 
     def release(self, key):

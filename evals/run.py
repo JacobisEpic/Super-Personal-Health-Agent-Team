@@ -20,6 +20,7 @@ from time import monotonic
 from fastapi.testclient import TestClient
 
 from app import model as models
+from app import clock
 from app.main import create_app
 
 HERE = Path(__file__).parent
@@ -359,7 +360,17 @@ def main(argv=None):
     parser.add_argument("--only", help="comma-separated categories or case ids")
     parser.add_argument("--judge", action="store_true", help="add advisory rubric scores (needs JUDGE_MODEL)")
     parser.add_argument("--out", type=Path, default=Path(".runtime/evals"))
+    parser.add_argument("--as-of", help="pin the application clock (ISO 8601 with offset); default is the real current time")
     args = parser.parse_args(argv)
+    previous = clock.use(args.as_of) if args.as_of else None
+    try:
+        return evaluate(args)
+    finally:
+        if previous:
+            clock.use(previous)
+
+
+def evaluate(args):
     cases = [json.loads(line) for line in args.dataset.read_text().splitlines() if line.strip()]
     if args.only:
         keep = set(args.only.split(","))
@@ -373,7 +384,7 @@ def main(argv=None):
     meta = {"provider": args.provider, "model": model_name, "prompt_version": PROMPT_VERSION,
             "dataset_version": hashlib.sha256(args.dataset.read_bytes()).hexdigest()[:12], "cases": len(cases),
             "git_commit": commit, "judge_model": judge.model if judge else "none",
-            "started_at": datetime.now(UTC).isoformat(timespec="seconds")}
+            "started_at": datetime.now(UTC).isoformat(timespec="seconds"), "as_of": clock.real_now().isoformat()}
     results = []
     for case in cases:
         result = {**run_case(case, inner), "expected_proposal": case["expect"].get("proposal")}
