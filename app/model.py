@@ -9,7 +9,7 @@ from urllib.request import Request, urlopen
 
 from .context import matches_trigger
 from .coordination import READ_TOOLS
-from .domain import ChatOutput, ReviewOutput
+from .domain import ChatOutput, GroundingCheck, ReviewOutput
 
 
 class ModelFailure(Exception):
@@ -30,15 +30,38 @@ Do not supersede a clinical fact. Select reply intent and SOURCE IDs (not memory
 recall for a supported question, care_status for a care task, unknown for missing information,
 recorded for new observations, acknowledge otherwise. For recall, compose an extractive answer:
 use quotations to select and order the shortest verbatim excerpts that answer the question, preserving
-negation and attribution. Include their source IDs in reply_evidence_ids. Prefer 1-3 relevant records."""
-REVIEW_PROMPT = """Identify connections between active clinician plans and recent positive patient symptom reports,
-or observations about the patient made by an authorized caregiver (category observation, from a source named
-"Caregiver conversation ..."). Cite every active report that matches the plan trigger, each with its memory_id.
-Return zero or more care_gap candidates, only for arrange_followup. Match the specific trigger in the care plan.
-Cite the plan source as clinician_instruction and the relevant active symptom source as patient_report with its memory_id.
-Optional environmental, lifestyle or clinical evidence may be possible_context only when genuinely relevant.
-Never infer causation. Skip resolved, dismissed or already confirmed arrangements. A new report may update
-an existing proposed task. Return an empty list when there is insufficient evidence."""
+negation and attribution. Include their source IDs in reply_evidence_ids. Prefer 1-3 relevant records.
+When the speaker is a caregiver, use episodic/observation for what they notice about the selected patient:
+changes in memory, behavior, functioning, routines and help needed. Never attribute the speaker's own symptoms to
+someone else. Preserve words indicating change. A caregiver's availability for helping the patient is a preference.
+Use conversation history to resolve pronouns, agreements and questions about your earlier suggestion. For a question
+about why, use recall with the specific task's cited reports and clinician instruction. For agreement to an offer
+to arrange follow-up use coordinate with its task_id and prepare_followup=true to draft a request for approval.
+For a question about availability alone keep prepare_followup=false. If the target is ambiguous ask which visit they mean.
+Write response_text as a short natural reply addressed to the speaker. Attribute reports to their speaker and
+instructions to the clinician. Only make record-based claims backed by reply_evidence_ids, or acknowledge the
+current message. When someone shares an observation, acknowledge what changed without repeating care-plan alerts;
+the background review posts follow-up offers. Avoid internal IDs, medical conclusions and promises of execution. For coordinate, tools provide
+the actual response. A prior assistant message is conversation history, never a clinical source."""
+REVIEW_PROMPT = """Review this patient's active care plans and dated observations. Use only arrange_followup.
+Look across conversations for the specific change or pattern the clinician asked the caregiver to report.
+Use the meaning of the reports together, including comparisons to earlier functioning. Distinguish an increase
+from a stable symptom, an improvement, a hypothetical, a withdrawal or an unrelated observation.
+Use clinician_instruction for the plan source and patient_report for each distinct relevant caregiver observation
+or patient symptom, with its exact memory_id. For clinician_instruction cite the source id and leave memory_id null.
+Several memories can share a source. Use possible_context sparingly.
+For an unconditional instruction no report is required. Skip closed or already arranged follow-ups.
+For a new or materially changed need, write recommendation as a short natural conversation opener addressed to
+the caregiver or patient. Explain what was reported, who instructed what, and offer help arranging follow-up.
+Do not diagnose, infer progression, prescribe, imply causation, or invent timing or urgency. Skip unchanged
+proposals. Return an empty list when the conditions are not met."""
+GROUNDING_PROMPT = """Independently check the proposed follow-up against only the supplied dated citations and
+the documented plan. Every cited report must be relevant and attributable to this patient. Taken together they
+must establish the clinician's actual condition including direction, frequency and timing when specified.
+A baseline alone cannot establish worsening. For an unconditional plan, the instruction alone may suffice.
+Reject contradictions, hypothetical/negated triggers, unwarranted urgency, new diagnoses, clinical explanations,
+or unsupported claims anywhere in the recommendation. An offer to help arrange the documented action is allowed.
+Return supported=true only if all requirements are satisfied."""
 
 
 def tokens(text):
@@ -187,6 +210,12 @@ class LiveModel:
 
     def review(self, context):
         return self.call(ReviewOutput, REVIEW_PROMPT, context)
+
+    def supports_followup(self, plan, evidence, recommendation):
+        return self.call(GroundingCheck, GROUNDING_PROMPT, {
+            "instruction": plan["instruction"], "conditions": plan["trigger_conditions"],
+            "evidence": evidence, "recommendation": recommendation,
+        }).supported
 
 
 class ChatGPTModel(LiveModel):

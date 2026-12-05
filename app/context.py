@@ -2,10 +2,12 @@ import re
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from .access import MEMBERS, relationship
+from .coordination import find_appointments, get_primary_care_provider, scheduling_constraints
 from .store import now, profile, rows
 
 
-def retrieve(db, pid):
+def retrieve(db, pid, *, actor=None, message=""):
     person = profile(db, pid)
     when = now(db)
     today = datetime.fromisoformat(when).astimezone(ZoneInfo(person["timezone"])).date().isoformat()
@@ -17,11 +19,32 @@ def retrieve(db, pid):
             plan["deadline_status"] = "overdue"
         else:
             plan["deadline_status"] = "due_today" if plan["due_date"] == today else "upcoming"
-    tasks = rows(db, "SELECT id,plan_item_id,state,due_date,resolution_event_id FROM tasks WHERE profile_id=?", (pid,))
+    tasks = rows(db, """SELECT t.id,t.plan_item_id,t.state,t.due_date,t.resolution_event_id,t.evidence,
+                               r.starts_at AS appointment_time,r.status AS request_status
+                        FROM tasks t LEFT JOIN requests r ON r.task_id=t.id AND r.profile_id=t.profile_id
+                        WHERE t.profile_id=? ORDER BY t.updated_at DESC,t.rowid DESC""", (pid,))
+    pinned = {e["memory_id"] for t in tasks if t["state"] == "PROPOSED"
+              for e in t["evidence"] if e.get("memory_id")}
+    topic = message or " ".join(c for p in plans if not p["resolution_event_id"] for c in p["trigger_conditions"])
+    common = {"what", "that", "this", "with", "have", "about", "please", "does", "were"}
+    terms = list(dict.fromkeys(w for w in re.findall(r"[a-z]{4,}", topic.lower()) if w not in common))[:40]
+    ordering = " + ".join("(instr(lower(content), ?) > 0)" for _ in terms)
+    ordering = f"{ordering} DESC," if ordering else ""
     facts = []
     for kind, limit in (("episodic", 24), ("semantic", 12), ("clinical", 16)):
-        facts.extend(rows(db, """SELECT * FROM memory WHERE profile_id=? AND kind=? AND status='active'
-                          AND observed_at<=? ORDER BY observed_at DESC,rowid DESC LIMIT ?""", (pid, kind, when, limit)))
+        facts.extend(rows(db, f"""SELECT * FROM memory WHERE profile_id=? AND kind=? AND status='active'
+                          AND observed_at<=? ORDER BY {ordering}observed_at DESC,rowid DESC LIMIT ?""",
+                          (pid, kind, when, *terms, limit)))
+    missing = pinned - {f["id"] for f in facts}
+    if missing:
+        slots = ",".join("?" for _ in missing)
+        facts.extend(rows(db, f"""SELECT * FROM memory WHERE profile_id=? AND observed_at<=?
+                                  AND status='active' AND id IN ({slots})""", (pid, when, *missing)))
+    active_ids = {f["id"] for f in facts}
+    for task in tasks:
+        task["evidence_current"] = all(e["memory_id"] in active_ids for e in task["evidence"] if e.get("memory_id"))
+        task["evidence_ids"] = list(dict.fromkeys(e["id"] for e in task.pop("evidence")
+                                                  if not e.get("memory_id") or e["memory_id"] in active_ids))
     environmental = rows(db, """SELECT * FROM sources WHERE profile_id=? AND source_type='environment'
                                 AND occurred_at BETWEEN ? AND ? ORDER BY occurred_at DESC LIMIT 6""", (pid, cutoff, when))
     source_ids = {f["source_id"] for f in facts} | {p["source_id"] for p in plans} | {
@@ -35,7 +58,36 @@ def retrieve(db, pid):
     for sid, source in sources.items():
         if source["source_type"] == "patient":
             source["payload"]["text"] = "\n".join(dict.fromkeys(f["source_excerpt"] for f in facts if f["source_id"] == sid))
-    return {"profile_id": pid, "as_of": when, "plans": plans, "tasks": tasks, "facts": facts,
+    # Redirections, pending messages, and turns citing corrected memories are excluded from history.
+    history = rows(db, """SELECT role,content,created_at,processing_status,source_id,result FROM messages
+              WHERE profile_id=? AND created_at<=? AND processing_status IN
+              ('processed','seeded','coordinated','proactive','status') AND NOT EXISTS
+              (SELECT 1 FROM memory m WHERE m.profile_id=messages.profile_id AND m.source_id=messages.source_id
+               AND m.status!='active') ORDER BY created_at DESC,rowid DESC LIMIT 16""", (pid, when))
+    conversation = []
+    for turn in reversed(history):
+        result = turn.pop("result") or {}
+        task_id = result.get("task_id") or (result.get("coordination") or {}).get("task_id")
+        if any(sid not in sources for sid in result.get("evidence_ids", [])):
+            continue
+        if task_id and not any(t["id"] == task_id and t["evidence_current"] for t in tasks):
+            continue
+        conversation.append({**turn, "author": result.get("acting_user") if turn["role"] == "user" else "STAR",
+                             "task_id": task_id})
+    availability = []
+    if actor and any(t["state"] == "PROPOSED" for t in tasks):
+        provider = get_primary_care_provider(db, pid)
+        if provider.get("provider_id"):
+            preferences = [f for f in facts if f["category"] == "preference"]
+            for task in tasks:
+                if task["state"] == "PROPOSED" and task["evidence_current"]:
+                    options = find_appointments(db, pid, provider["provider_id"], task["due_date"], preferences)
+                    constraints, calendar = scheduling_constraints(db, pid, task)
+                    availability.append({"task_id": task["id"], "status": options["status"], "options": options["options"][:5],
+                                         "constraints": constraints, "reported_conflicts": calendar["busy"]})
+    return {"profile_id": pid, "patient": person["display_name"], "as_of": when, "plans": plans, "tasks": tasks, "facts": facts,
+            "speaker": {"name": MEMBERS[actor]["display_name"], "relationship": relationship(actor, pid)} if actor else None,
+            "conversation": conversation, "availability": availability,
             "sources": {sid: {"type": s["source_type"], "event_type": s["event_type"], "name": s["source_name"],
                               "time": s["occurred_at"], "text": s["payload"]["text"]} for sid, s in sources.items()}}
 

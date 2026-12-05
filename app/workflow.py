@@ -17,13 +17,14 @@ class EvidenceError(ValueError):
     pass
 
 
-def validate_candidate(candidate, context):
+def validate_candidate(candidate, context, verify=None):
     plan = next((p for p in context["plans"] if p["id"] == candidate.plan_item_id), None)
     if not plan or plan["resolution_event_id"] or plan["action_type"] != candidate.action_type:
         raise EvidenceError("missing_or_inactive_plan")
     source_ids = [ref.id for ref in candidate.evidence]
     sources = context["sources"]
-    if len(set(source_ids)) != len(source_ids) or any(sid not in sources for sid in source_ids):
+    references = {(r.id, r.memory_id) for r in candidate.evidence}
+    if len(references) != len(source_ids) or any(sid not in sources for sid in source_ids):
         raise EvidenceError("evidence_outside_retrieval_or_repeated")
     instructions = [r.id for r in candidate.evidence if r.role == "clinician_instruction"]
     needs_report = bool(plan["trigger_conditions"])
@@ -42,21 +43,29 @@ def validate_candidate(candidate, context):
             if len(matches) != 1 or (ref.role == "patient_report" and sources[ref.id]["type"] != "patient"):
                 raise EvidenceError("unsupported_or_ambiguous_memory_evidence")
             fact = matches[0]
-            if ref.role == "patient_report" and not matches_trigger(plan["trigger_conditions"], fact["source_excerpt"]):
+            if ref.role == "patient_report" and not verify and not matches_trigger(plan["trigger_conditions"], fact["source_excerpt"]):
                 raise EvidenceError("report_does_not_support_plan_trigger")
+        elif ref.role == "clinician_instruction" and ref.memory_id:
+            if not any(f["id"] == ref.memory_id and f["source_id"] == ref.id and f["category"] == "care_plan"
+                       for f in context["facts"]):
+                raise EvidenceError("unsupported_instruction_reference")
         elif ref.memory_id:
             raise EvidenceError("unexpected_memory_reference")
         evidence.append(citation(context, ref.id, ref.role, fact))
+    if verify and not verify(plan, evidence, candidate.recommendation):
+        raise EvidenceError("recommendation_not_supported_by_cited_records")
     return plan, evidence
 
 
-def propose(db, pid, run_id, candidate, context):
-    plan, evidence = validate_candidate(candidate, context)
+def propose(db, pid, run_id, candidate, plan, evidence):
     task = one(db, "SELECT * FROM tasks WHERE profile_id=? AND plan_item_id=?", (pid, plan["id"]))
-    if task and (task["state"] != "PROPOSED" or task["evidence"] == evidence):
-        return None
+    if task:
+        previous = {(e["id"], e.get("memory_id"), e["role"]) for e in task["evidence"]}
+        selected = {(e["id"], e.get("memory_id"), e["role"]) for e in evidence}
+        if task["state"] != "PROPOSED" or (selected <= previous and evidence_current(db, pid, task["evidence"])):
+            return None
     when = now(db)
-    report = next((e["excerpt"] for e in evidence if e["role"] == "patient_report"), None)
+    report = next((e for e in evidence if e["role"] == "patient_report"), None)
     instruction = next(e for e in evidence if e["role"] == "clinician_instruction")
     reports = [e for e in evidence if e["role"] == "patient_report"]
     if reports and all(e["source_name"].startswith(CAREGIVER_SOURCE) for e in reports):
@@ -73,8 +82,9 @@ def propose(db, pid, run_id, candidate, context):
         draft = (f'{first}\'s care plan asks for a follow-up visit if caregiver-reported difficulties increase. '
                  f'Her caregiver has reported: {said}. Could you help schedule the visit by {plan["due_date"]}?')
     elif report:
-        summary = f'You reported “{report}” Your care plan says “{plan["instruction"]}” Follow-up is unconfirmed in the available records.'
-        draft = f'My care plan asks me to arrange follow-up by {plan["due_date"]}. I reported “{report}” Could you help schedule the visit?'
+        summary = f'You reported “{report["excerpt"]}” Your care plan says “{plan["instruction"]}” Follow-up is unconfirmed in the available records.'
+        draft = (f'The care plan requests follow-up by {plan["due_date"]}. '
+                 f'{report["source_name"]} reported “{report["excerpt"]}” Could you help schedule the visit?')
     else:
         summary = (f'{instruction["source_name"]} documented “{plan["instruction"]}” It is due by {plan["due_date"]}, '
                    'and no appointment is confirmed in the available records.')
@@ -85,6 +95,8 @@ def propose(db, pid, run_id, candidate, context):
     title = "Arrange follow-up"
     offer = ("Would you like me to help arrange the visit and prepare a summary of your observations for it?"
              if reports and reports[0]["source_name"].startswith(CAREGIVER_SOURCE) else "Would you like me to help arrange it?")
+    message = candidate.recommendation or f"{summary} {offer}"
+    summary = candidate.recommendation or summary
     if task:
         db.execute("UPDATE tasks SET evidence=?,draft=?,updated_at=? WHERE profile_id=? AND id=?",
                    (encode(evidence), draft, when, pid, task["id"]))
@@ -93,16 +105,17 @@ def propose(db, pid, run_id, candidate, context):
         db.execute("""UPDATE insights SET summary=?,uncertainty=?,evidence=?,originating_run_id=?
                       WHERE profile_id=? AND plan_item_id=?""", (summary, uncertainty, encode(evidence), run_id, pid, plan["id"]))
         insight = one(db, "SELECT id FROM insights WHERE profile_id=? AND plan_item_id=?", (pid,plan["id"]))
-        return insight["id"], task["id"]
-    iid, tid = uid("ins"), uid("task")
-    db.execute("INSERT INTO insights VALUES (?,?,?,?,?,?,?,?,?,?)", (iid, pid, plan["id"], "Follow-up needs confirmation",
-               summary, uncertainty, title, encode(evidence), when, run_id))
-    db.execute("INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL)", (tid, pid, plan["id"], candidate.action_type,
-               title, plan["due_date"], "PROPOSED", encode(evidence), draft, run_id, when, when))
-    # The same insight and task power this proactive conversation message; its client_id makes it unique.
-    db.execute("INSERT OR IGNORE INTO messages VALUES (?,?,?,?,?,?,?,?,?)", (uid("proactive"), pid, "assistant",
-               f"{summary} {offer}", when, plan["source_id"], f"proactive-{iid}", "proactive",
-               encode({"kind": "proactive", "insight_id": iid, "task_id": tid, "evidence_ids": [e["id"] for e in evidence]})))
+        iid, tid = insight["id"], task["id"]
+    else:
+        iid, tid = uid("ins"), uid("task")
+        db.execute("INSERT INTO insights VALUES (?,?,?,?,?,?,?,?,?,?)", (iid, pid, plan["id"], "Follow-up needs confirmation",
+                   summary, uncertainty, title, encode(evidence), when, run_id))
+        db.execute("INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL)", (tid, pid, plan["id"], candidate.action_type,
+                   title, plan["due_date"], "PROPOSED", encode(evidence), draft, run_id, when, when))
+    db.execute("""INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(profile_id,client_id,role)
+                  DO UPDATE SET content=excluded.content,result=excluded.result""", (uid("proactive"), pid, "assistant",
+               message, when, plan["source_id"], f"proactive-{iid}", "proactive",
+               encode({"kind": "proactive", "insight_id": iid, "task_id": tid, "evidence_ids": list(dict.fromkeys(e["id"] for e in evidence))})))
     return iid, tid
 
 

@@ -8,7 +8,7 @@ const state = {
 };
 const titles = {conversation: "Conversation", records: "Health records", memory: "What STAR remembers", family: "Family & access"};
 const relationships = {self: "Your own record", parent_guardian: "Parent or guardian", authorized_caregiver: "Authorized caregiver"};
-const types = {ehr: "Clinical record", patient: "Reported in conversation", environment: "Simulated regional observation", wearable: "Synthetic device observation", mock_provider: "Simulated scheduling desk"};
+const types = {ehr: "Clinical record", patient: "Reported in conversation", environment: "Regional observation", wearable: "Device reading", mock_provider: "Local scheduling record"};
 const paths = {messages: "messages", insights: "insights", tasks: "tasks", confirmations: "sources?source_type=mock_provider", records: "sources", clinical: "sources?source_type=ehr&limit=100", memory: "memory", runs: "agent/runs", timeline: "timeline"};
 const newId = () => globalThis.crypto?.randomUUID?.() || "msg-" + Date.now() + "-" + Math.random().toString(36).slice(2);
 const name = () => state.member?.display_name || "";
@@ -196,7 +196,7 @@ document.querySelectorAll("[data-view]").forEach(b => { b.onclick = () => go(b.d
 el("menu-button").onclick = () => {
   const nav = node("nav");
   for (const [key, title] of Object.entries(titles)) nav.append(button(title, () => go(key), ""));
-  nav.append(button("Presenter tools", presenter, ""));
+  nav.append(button("Tools", presenter, ""));
   showSheet("menu", "Menu", nav);
 };
 function selectMember(member) {
@@ -214,7 +214,7 @@ function selectMember(member) {
   syncInputs();
   refresh();
 }
-async function loadActor(id) {
+async function loadActor(id, requestedPatient) {
   clearPatient();
   state.me = null;
   state.roster = [];
@@ -229,7 +229,7 @@ async function loadActor(id) {
     saved("actor", id);
     const allowed = view.profiles.filter(m => m.access === "allowed");
     const previous = saved("patient." + id);
-    const next = allowed.find(m => m.id === (previous || id));
+    const next = allowed.find(m => m.id === requestedPatient) || allowed.find(m => m.id === (previous || id));
     if (next) selectMember(next);
     else { syncInputs(); showFamily(); }
   } catch {
@@ -270,7 +270,7 @@ function authorizedContext(a) {
   });
 }
 function reviewTask(task, insight) {
-  const approval = button("Approve simulated request", () => transition(task, "approve"), "primary");
+  const approval = button("Record request locally", () => transition(task, "approve"), "primary");
   approval.dataset.mutation = "approve";
   const cancel = button("Cancel", () => el("sheet").close());
   const choices = [approval, cancel];
@@ -281,10 +281,10 @@ function reviewTask(task, insight) {
   }
   const bounded = task.authorized?.constraints;
   showSheet("review", "Review appointment request",
-    meta(bounded ? "What STAR may use to arrange this visit" : "To the simulated scheduling desk"),
+    meta(bounded ? "What STAR may use to arrange this visit" : "Appointment request"),
     ...(task.authorized ? authorizedContext(task.authorized) : [node("blockquote", task.draft)]),
     p(bounded ? "STAR may accept any time inside these limits. A time outside them is not saved until you approve it." : "Only this request will be shared with the scheduling desk.")
-      , ...(choices.length > 2 ? [meta("Calling places one real phone call to the demo office number.")] : []),
+      , ...(choices.length > 2 ? [meta("Approving the call dials the configured office number.")] : []),
     details("Why STAR brought this up", evidence(insight)), actions(...choices));
   state.reviewed = task;
 }
@@ -307,13 +307,13 @@ function voiceDecision(task, operation) {
   }, "Recording your decision…");
 }
 function appointmentOptions(task, insight, found) {
-  const parts = [meta("Simulated availability")];
+  const parts = [];
   if (found.provider.status === "found") parts.push(node("h3", found.provider.name), p(found.provider.practice));
   const insurance = [p(found.coverage.plan_name || "No insurance card on file")];
   if (found.coverage.member_ref_masked) insurance.push(meta("Member " + found.coverage.member_ref_masked));
-  insurance.push(p("Simulated eligibility: " + found.eligibility.status),
-    p("Simulated network status: " + (found.network?.status || "unknown").replaceAll("_", " ")));
-  parts.push(details("Insurance checks", ...insurance));
+  insurance.push(p("Eligibility on file: " + found.eligibility.status),
+    p("Network listed: " + (found.network?.status || "unknown").replaceAll("_", " ")));
+  parts.push(details("Insurance on file", ...insurance));
   if (found.status !== "available") {
     const reasons = {no_provider: "No primary care provider is on record.", provider_unavailable: "The scheduling desk is unavailable.", none_available: "No appointments are open before the arrange-by date."};
     parts.push(p(reasons[found.status] || "Availability is unknown."), button("Check again", () => findTimes(task, insight)));
@@ -322,7 +322,7 @@ function appointmentOptions(task, insight, found) {
     const row = node("div", undefined, "row member");
     const info = node("div", undefined, "identity");
     info.append(node("strong", option.label));
-    if (option.matches_preference) info.append(meta("Matches the remembered preference"));
+    if (option.matches_preference) info.append(meta("Matches your preferred time"));
     row.append(info);
     if (mayAct()) row.append(button("Choose", () => mutate(async () => {
       const prepared = await api(taskPath(task, "request"), {slot_id: option.slot_id});
@@ -374,7 +374,7 @@ function callDetails(task) {
       t.call_duration_secs != null && "Call length " + Math.round(t.call_duration_secs) + " s",
       t.post_call_processing_secs != null && "Result recorded " + t.post_call_processing_secs + " s after the call ended",
       t.total_secs != null && "Approval to result " + t.total_secs + " s"].filter(Boolean);
-    showSheet("call", "Phone call to the demo office", meta(facts.join(" · ")),
+    showSheet("call", "Call to the scheduling office", meta(facts.join(" · ")),
       ...(call.reasons.length ? [meta("Why: " + call.reasons.map(r => r.replaceAll("_", " ")).join(", "))] : []),
       ...(outcome.evidence_excerpt ? [node("blockquote", outcome.evidence_excerpt)] : []),
       details("Transcript (" + transcript.length + ")", ...(transcript.length ? transcript.map(turn => p((turn.role === "agent" ? "STAR: " : "Office: ") + turn.message)) : [meta("No transcript is available yet.")])),
@@ -389,14 +389,14 @@ function renderUpdate(task, insight, confirmation, message) {
     row.append(p(confirmation ? name() + " · " + dateLabel(confirmation.payload.appointment_at, true) : "The scheduling desk confirmed the request. Appointment details are unavailable."));
     const provider = task?.actions.find(a => a.event_type === "REQUESTED")?.payload?.shared?.provider;
     if (provider) row.append(p(provider));
-    row.append(meta((confirmation?.source_name?.startsWith("Phone call") ? "Confirmed by phone with the demo office" : "Simulated confirmation") + ". Attendance is unknown."));
+    row.append(meta((confirmation?.source_name?.startsWith("Phone call") ? "Confirmed by phone" : "Recorded locally") + ". Attendance is unknown."));
     if (task) row.append(button("Observation summary for the visit", () => visitSummary(task)));
     const sid = confirmation?.id || task.resolution_event_id;
     if (sid) row.append(sourceLink(sid, "Read confirmation"));
     if (task?.voice?.conversation_id) row.append(callDetails(task));
   } else if (task?.state === "REQUESTED") {
     const voice = task.voice;
-    row.append(node("h3", stages[task.stage] || stages.waiting), p(voice?.state === "follow_up" ? "The call to the office ended without a confirmed appointment for " + name() + "." : voice?.state === "pending" && task.stage === "waiting" ? "The call has ended. I'm checking what the office confirmed for " + name() + "." : message?.content || "A simulated appointment request was recorded for " + name() + "."));
+    row.append(node("h3", stages[task.stage] || stages.waiting), p(voice?.state === "follow_up" ? "The call to the office ended without a confirmed appointment for " + name() + "." : voice?.state === "pending" && task.stage === "waiting" ? "The call has ended. I'm checking what the office confirmed for " + name() + "." : message?.content || "STAR recorded an appointment request for " + name() + "."));
     if (voice?.state === "needs_approval") {
       row.append(p("The office offered " + voice.proposed_label + ". It is not saved until you approve it."));
       if (mayAct()) row.append(actions(
@@ -473,9 +473,12 @@ function renderThread() {
       const t = tasks?.find(item => item.id === found.task_id);
       const i = insights?.find(item => item.task_id === found.task_id);
       entry = node("article", undefined, "turn assistant");
-      entry.append(meta("STAR"), p(found.provider.name ? found.provider.name + " · " + found.provider.practice : m.content));
-      if (t?.state === "PROPOSED" && t.evidence_current && i?.evidence_current)
-        entry.append(button("See appointment times", () => appointmentOptions(t, i, found), "primary"));
+      entry.append(meta("STAR"), p(found.prepared || !found.provider.name ? m.content : found.provider.name + " · " + found.provider.practice));
+      if (t?.state === "PROPOSED" && t.evidence_current && i?.evidence_current) {
+        if (found.prepared && t.request_status === "prepared" && mayAct())
+          entry.append(button("Review request", () => reviewTask(t, i), "primary"));
+        else entry.append(button("See appointment times", () => appointmentOptions(t, i, found), "primary"));
+      }
       entry.append(details("Scheduling reply", p(m.content)));
     } else entry = renderMessage(m);
     entries.push({at: m.created_at, entry});
@@ -632,7 +635,7 @@ el("chat-form").onsubmit = e => {
 };
 
 function control(label, job) {
-  const b = button(label, () => mutate(job, "Updating the demo…"));
+  const b = button(label, () => mutate(job, "Updating…"));
   b.dataset.mutation = "demo";
   return b;
 }
@@ -680,7 +683,7 @@ function presenter() {
   actor.value = state.actor;
   actor.onchange = () => { if (!state.busy) loadActor(actor.value); };
   actor.dataset.mutation = "actor";
-  const label = node("label", "Demo identity"); label.htmlFor = "actor";
+  const label = node("label", "Using STAR as"); label.htmlFor = "actor";
   const controls = node("div");
   if (state.health.demo_mode) {
     const variant = node("select");
@@ -688,11 +691,11 @@ function presenter() {
     for (const [id, text] of Object.entries({main:"Main dataset", no_care_plan:"No care plan", no_pollen:"No pollen", followup_confirmed:"Already confirmed"})) variant.add(new Option(text, id));
     const variantLabel = node("label", "Dataset for reset"); variantLabel.htmlFor = "variant";
     controls.append(
-      actions(button("Use demo message", () => { go("conversation"); fill("Work's been fine, but I woke up coughing twice this week."); }),
+      actions(button("Use example message", () => { go("conversation"); fill("Work's been fine, but I woke up coughing twice this week."); }),
         control("Advance to next morning", async () => {
           const r = await api("/v1/demo/advance", {});
           if (r.runs.some(run => run.status === "failed")) throw Error("The clock advanced but a review failed. Retry the advance or run a review.");
-          go("conversation"); return "Demo clock advanced.";
+          go("conversation"); return "Moved to the next morning.";
         })),
       actions(control("Sync new records", async () => {
         const result = await api("/v1/demo/sync", {});
@@ -700,18 +703,18 @@ function presenter() {
       }), control("Run review", async () => {
         const r = await api(profilePath("agent/review"), {reason: "presenter"});
         return r.summary;
-      }), control("Inject environment event", async () => {
+      }), control("Add an environmental observation", async () => {
         const r = await api("/v1/demo/environment/" + encodeURIComponent(state.member.id), {});
-        return r.created ? "Synthetic observation added." : "This observation is already recorded.";
+        return r.created ? "Observation added." : "This observation is already recorded.";
       })),
-      details("Reset fictional data", variantLabel, variant, control("Reset all fictional profiles", async () => {
+      details("Reset sample records", variantLabel, variant, control("Reset all sample profiles", async () => {
         await api("/v1/demo/reset", {variant: variant.value});
-        state.draft = null; fill(""); go("conversation"); return "Fictional profiles reset.";
+        state.draft = null; fill(""); go("conversation"); return "Sample profiles reset.";
       })));
   }
   const area = node("div"); area.id = "diagnostics";
   const docs = node("a", "API documentation"); docs.href = "/docs";
-  showSheet("presenter", "Presenter tools", meta(el("disclosure").textContent), label, actor, controls, area, docs);
+  showSheet("presenter", "Tools", label, actor, controls, area, docs);
   state.signatures.diagnostics = null;
   renderDiagnostics();
   systemStatus();
@@ -725,12 +728,14 @@ async function start() {
     if (g !== state.generation) return;
     state.health = health;
     state.directory = directory;
-    const mode = health.llm_mode === "mock" ? "Scripted AI" : (health.llm_mode === "chatgpt" ? "ChatGPT plan" : "Live AI") + (health.configured ? "" : " · setup needed");
-    el("disclosure").textContent = "Fictional demo · " + mode;
+    const status = el("disclosure");
+    status.textContent = health.llm_mode === "mock" ? "Scripted replies" : health.configured ? "" : "Chat is unavailable";
+    status.hidden = !status.textContent;
     const previous = saved("actor");
-    const actor = directory.find(m => m.id === previous) || directory[0];
-    if (!actor) throw Error("No demo identity available");
-    await loadActor(actor.id);
+    const params = new URLSearchParams(location.search);
+    const actor = directory.find(m => m.id === params.get("actor")) || directory.find(m => m.id === previous) || directory[0];
+    if (!actor) throw Error("No household user available");
+    await loadActor(actor.id, params.get("patient"));
   } catch {
     if (g === state.generation) el("notice").replaceChildren(retryLine("Couldn't connect to your household.", start));
   }

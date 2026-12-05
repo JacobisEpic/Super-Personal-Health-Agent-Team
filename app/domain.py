@@ -144,6 +144,9 @@ class ChatOutput(Model):
     reply: Literal["recall", "recorded", "unknown", "care_status", "acknowledge", "coordinate"]
     reply_evidence_ids: list[Id] = Field(max_length=10)
     quotations: list[Quotation] = Field(default_factory=list, max_length=5)
+    response_text: str | None = Field(default=None, min_length=1, max_length=900)
+    task_id: Id | None = None
+    prepare_followup: bool = False
     # Read-only tools the model asks the runtime to run for an open follow-up. The runtime validates and executes them.
     tools: list[Literal["get_primary_care_provider", "get_insurance_coverage", "check_eligibility", "check_network",
                         "get_scheduling_preferences", "find_appointments"]] = Field(default_factory=list, max_length=6)
@@ -160,7 +163,12 @@ class Proposal(Model):
     action_type: Literal["arrange_followup"]
     plan_item_id: Id
     evidence: list[Reference] = Field(min_length=1, max_length=10)
+    recommendation: str | None = Field(default=None, min_length=1, max_length=900)
 
 
 class ReviewOutput(Model):
     candidates: list[Proposal] = Field(max_length=5)
+
+
+class GroundingCheck(Model):
+    supported: bool
