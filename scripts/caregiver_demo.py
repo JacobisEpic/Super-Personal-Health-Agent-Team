@@ -26,7 +26,12 @@ def main():
     with connect(path) as db:
         prepared = one(db, "SELECT id FROM tasks WHERE profile_id='grace' LIMIT 1")
     if not prepared:
-        outcome = service.review("grace", "scheduled", "demo_preparation")
+        # The live model's answer varies between runs; one that fails the evidence check is asked again.
+        for attempt in range(4):
+            outcome = service.review("grace", "scheduled", "demo_preparation")
+            if outcome["status"] == "accepted":
+                break
+            print(f"Review attempt {attempt + 1} returned {outcome['status']}: {outcome['summary']}", flush=True)
         if outcome["status"] != "accepted":
             raise SystemExit(f"Grace’s review returned {outcome['status']}: {model.last_error or outcome['summary']}")
     uvicorn.run(create_app(path, model, demo=True, calendar="real", auth="required"), host="127.0.0.1", port=18420)
