@@ -67,6 +67,6 @@ def combined_signals(db, pid):
              "rule": f"Confusion and reduced appetite reported by caregivers within {int(RECENT.total_seconds() // 3600)} hours, "
                      f"and resting heart rate at least {RISE_BPM} bpm above the {len(before)}-day personal baseline, "
                      "in a person with a documented cognitive diagnosis.",
-             "action": {"label": "Ask STAR to arrange a clinical evaluation",
-                        "prompt": "Can you help arrange a clinical evaluation for Grace with Dr. Rivera soon?"},
+             "action": {"label": "Discuss in Health chat",
+                        "prompt": "Explain the possible change STAR flagged for Grace and what evidence supports it."},
              "signals": signals}]

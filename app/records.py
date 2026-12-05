@@ -12,8 +12,8 @@ from fastapi import HTTPException
 from .access import MEMBERS, relationship
 
 ROOT = Path(__file__).parent.parent
-BUNDLE = ROOT / "sebastien_family_fhir_r4_bundle.json"
-APPLICATION = ROOT / "sebastien_family_application.json"
+BUNDLE = ROOT / "data" / "sebastien_family_fhir_r4_bundle.json"
+APPLICATION = ROOT / "data" / "sebastien_family_application.json"
 PATIENTS = {"maya": "patient-maya-sebastien", "grace": "patient-grace-sebastien", "leo": "patient-leo-sebastien"}
 PERSONS = {"person-001": "maya", "person-002": "grace", "person-003": "leo"}
 DATES = ("effectiveDateTime", "issued", "date", "authoredOn", "occurrenceDateTime", "recordedDate", "onsetDateTime",
@@ -32,7 +32,7 @@ MONITORING = [
 def bundle():
     if not BUNDLE.exists():
         return {}, {}
-    data = json.loads(BUNDLE.read_text())
+    data = json.loads(BUNDLE.read_text() or "{}")
     by_patient, orgs = {}, {}
     for entry in data.get("entry", []):
         r = entry["resource"]

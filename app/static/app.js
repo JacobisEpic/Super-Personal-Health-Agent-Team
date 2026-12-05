@@ -4,12 +4,13 @@ const el = id => document.getElementById(id);
 const state = {
   actor: "", me: null, member: null, roster: [], directory: [], health: null,
   generation: 0, request: 0, sourceRequest: 0, busy: false, polling: false,
-  view: "conversation", sheet: "", reviewed: null, draft: null, data: {}, signatures: {}
+  view: "dashboard", sheet: "", reviewed: null, draft: null, data: {}, signatures: {},
+  household: undefined, admin: undefined, reveal: {}, facility: ""
 };
-const titles = {conversation: "Conversation", records: "Health records", memory: "What STAR remembers", family: "Family & access"};
+const titles = {dashboard: "Dashboard", conversation: "Health chat", records: "Health records", admin: "Admin & sources"};
 const relationships = {self: "Your own record", parent_guardian: "Parent or guardian", authorized_caregiver: "Authorized caregiver"};
-const types = {ehr: "Clinical record", patient: "Reported in conversation", environment: "Regional observation", wearable: "Device reading", mock_provider: "Local scheduling record"};
-const paths = {messages: "messages", insights: "insights", tasks: "tasks", confirmations: "sources?source_type=mock_provider", records: "sources", clinical: "sources?source_type=ehr&limit=100", memory: "memory", runs: "agent/runs", timeline: "timeline"};
+const types = {ehr: "Clinical record", patient: "Reported in conversation", environment: "Regional observation", wearable: "Device reading", mock_provider: "Local scheduling record", care_team: "Caregiver visit report"};
+const paths = {messages: "messages", insights: "insights", tasks: "tasks", confirmations: "sources?source_type=mock_provider", records: "sources", clinical: "sources?source_type=ehr&limit=100", fhir: "records", memory: "memory", runs: "agent/runs", timeline: "timeline"};
 const newId = () => globalThis.crypto?.randomUUID?.() || "msg-" + Date.now() + "-" + Math.random().toString(36).slice(2);
 const name = () => state.member?.display_name || "";
 const self = () => Boolean(state.member && state.member.id === state.actor);
@@ -20,6 +21,8 @@ const dateLabel = (value, time = false) => new Intl.DateTimeFormat("en-US", {
   timeZone: state.directory.find(p => p.id === state.member?.id)?.timezone || "America/New_York",
   month: "short", day: "numeric", ...(time ? {hour: "numeric", minute: "2-digit", timeZoneName: "short"} : {year: "numeric"})
 }).format(new Date(value));
+const dayLabel = value => !value ? "Undated" : value.length === 10 ? new Intl.DateTimeFormat("en-US", {month: "short", day: "numeric", year: "numeric", timeZone: "UTC"}).format(new Date(value + "T12:00:00Z")) : dateLabel(value);
+const memberPath = (member, path) => "/v1/profiles/" + encodeURIComponent(member.id) + "/" + path;
 const dueLabel = date => new Intl.DateTimeFormat("en-US", {month: "short", day: "numeric", timeZone: "UTC"}).format(new Date(date + "T12:00:00Z"));
 const initials = value => value.split(/\s+/).map(word => word[0]).slice(0, 2).join("");
 function node(tag, text, cls) {
@@ -95,6 +98,8 @@ function clearPatient() {
   state.openingConversation = true;
   closeSheets();
   el("thread").replaceChildren();
+  el("known").replaceChildren();
+  el("starters").replaceChildren();
   el("secondary").replaceChildren();
   el("notice").replaceChildren();
   el("message").value = "";
@@ -103,7 +108,7 @@ function clearPatient() {
   el("initials").textContent = "·";
   el("patient-name").textContent = "Choose a person";
   el("relationship").textContent = "Viewing";
-  el("title").textContent = "Conversation";
+  el("title").textContent = titles[state.view];
   el("actor-caption").textContent = "";
   syncInputs();
 }
@@ -128,14 +133,14 @@ el("sheet").addEventListener("close", () => {
 });
 document.querySelectorAll("dialog .close").forEach(b => { b.onclick = () => b.closest("dialog").close(); });
 
-async function source(id) {
+async function source(id, member = state.member) {
   const g = state.generation, seq = ++state.sourceRequest;
-  el("source-person").textContent = name();
+  el("source-person").textContent = member.display_name;
   el("source-title").textContent = "Source record";
   el("source-body").textContent = "Loading record…";
   if (!el("source").open) el("source").showModal();
   try {
-    const s = await api(profilePath("sources/" + encodeURIComponent(id)));
+    const s = await api(memberPath(member, "sources/" + encodeURIComponent(id)));
     if (g !== state.generation || seq !== state.sourceRequest || !el("source").open) return;
     el("source-title").textContent = s.source_name;
     const body = el("source-body");
@@ -146,7 +151,7 @@ async function source(id) {
   } catch (e) {
     if (g !== state.generation || seq !== state.sourceRequest) return;
     if ([401,403].includes(e.status)) return accessLost();
-    el("source-body").replaceChildren(retryLine("This record could not be loaded.", () => source(id)));
+    el("source-body").replaceChildren(retryLine("This record could not be loaded.", () => source(id, member)));
   }
 }
 const sourceLink = (id, label = "Read source") => button(label, () => source(id));
@@ -174,25 +179,44 @@ function showFamily() {
   el("sheet-person").textContent = "";
 }
 el("family-button").onclick = showFamily;
+function heading(view) {
+  if (view === "conversation" && state.member) return self() ? "Your health chat" : "About " + name();
+  if (view === "records" && state.member) return self() ? "Your health records" : name() + "’s health records";
+  if (view === "dashboard" && state.me) return "Hello, " + state.me.display_name.split(" ")[0];
+  return titles[view];
+}
 function go(view, focus = true) {
   closeSheets();
   state.view = view;
   state.signatures.secondary = null;
-  el("conversation").hidden = view !== "conversation";
-  el("secondary").hidden = view === "conversation";
-  el("chat-form").hidden = view !== "conversation";
-  el("title").textContent = view === "conversation" && state.member ? (self() ? "Your conversation" : "About " + name()) : titles[view];
+  const chat = view === "conversation";
+  el("conversation").hidden = !chat;
+  el("secondary").hidden = chat;
+  el("chat-form").hidden = !chat;
+  el("starters").hidden = !chat;
+  el("title").textContent = heading(view);
   document.querySelectorAll("#navigation button").forEach(b => {
     if (b.dataset.view === view) b.setAttribute("aria-current", "page");
     else b.removeAttribute("aria-current");
   });
+  if (view === "dashboard") loadHousehold();
+  if (view === "admin") loadAdmin();
   if (state.member) {
     render();
-    if (view === "records") refresh();
-  }
-  if (view === "conversation") positionConversation();
+    if (view === "records" || chat) refresh();
+  } else if (!chat) renderSecondary();
+  if (chat) positionConversation();
   else el("scroll").scrollTop = 0;
   if (focus) el("title").focus({preventScroll: true});
+}
+function openFor(member, view) {
+  if (member.id === state.member?.id) return go(view);
+  state.view = view;
+  selectMember(member);
+}
+function ask(member, prompt) {
+  openFor(member, "conversation");
+  fill(prompt);
 }
 document.querySelectorAll("[data-view]").forEach(b => { b.onclick = () => go(b.dataset.view); });
 el("menu-button").onclick = () => {
@@ -212,7 +236,7 @@ function selectMember(member) {
   el("actor-caption").textContent = "Using STAR as " + state.me.display_name;
   el("message").placeholder = self() ? "Tell STAR what’s on your mind…" : "Message STAR about " + member.display_name.split(" ")[0] + "…";
   el("composer-label").textContent = "Message STAR about " + name();
-  go("conversation", false);
+  go(state.view, false);
   syncInputs();
   refresh();
 }
@@ -220,6 +244,7 @@ async function loadActor(id, requestedPatient) {
   clearPatient();
   state.me = null;
   state.roster = [];
+  state.household = state.admin = undefined;
   state.actor = id;
   syncInputs();
   const g = state.generation;
@@ -523,40 +548,362 @@ function positionConversation() {
   else el("scroll").scrollTop = el("scroll").scrollHeight;
 }
 function renderSecondary() {
-  const view = state.view;
-  if (view === "family") {
-    if (changed("secondary", [view, state.roster])) el("secondary").replaceChildren(meta("Using STAR as " + state.me.display_name), familyList());
-    return;
+  if (state.view === "dashboard") return renderDashboard();
+  if (state.view === "admin") return renderAdmin();
+  if (state.view === "records") return renderRecords();
+}
+function chip(text, cls = "chip") {
+  return node("span", text, cls);
+}
+function svg(tag, attrs = {}) {
+  const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  return n;
+}
+function sparkline(signal) {
+  const values = signal.series.map(x => x.value);
+  const lo = Math.min(...values, signal.baseline) - 4, hi = Math.max(...values) + 4;
+  const y = v => (36 - (v - lo) / (hi - lo) * 36).toFixed(1);
+  const x = i => (i / Math.max(values.length - 1, 1) * 100).toFixed(1);
+  const chart = svg("svg", {viewBox: "0 0 100 36", preserveAspectRatio: "none", class: "spark", role: "img",
+    "aria-label": "Resting heart rate over " + values.length + " days. Baseline " + signal.baseline + " bpm, latest " + signal.value + " bpm."});
+  chart.append(svg("line", {x1: 0, x2: 100, y1: y(signal.baseline), y2: y(signal.baseline), class: "base"}),
+    svg("polyline", {points: values.map((v, i) => x(i) + "," + y(v)).join(" ")}));
+  signal.series.forEach((point, i) => { if (point.recent) chart.append(svg("circle", {cx: x(i), cy: y(point.value), r: 2.4})); });
+  return chart;
+}
+function signalCard(signal, index, member) {
+  const card = node("li", undefined, "signal " + signal.role);
+  card.append(node("span", String(index + 1), "step"), node("small", signal.label, "eyebrow"), node("h3", signal.finding),
+    meta(dateLabel(signal.occurred_at, true)));
+  if (signal.series) card.append(sparkline(signal), meta("Dashed line: " + signal.baseline + " bpm personal baseline"));
+  else card.append(node("blockquote", signal.excerpt.length > 150 ? signal.excerpt.slice(0, 147) + "…" : signal.excerpt));
+  card.append(button(signal.source_name, () => source(signal.source_id, member)));
+  return card;
+}
+function wires(count) {
+  const box = svg("svg", {viewBox: "0 0 100 40", preserveAspectRatio: "none", class: "wires", "aria-hidden": "true"});
+  for (let i = 0; i < count; i++) {
+    const from = ((i + .5) / count * 100).toFixed(1);
+    box.append(svg("path", {d: `M${from} 0 C${from} 22, 50 18, 50 40`, class: "wire w" + i, "vector-effect": "non-scaling-stroke"}));
   }
-  if (view === "conversation") return;
-  let data = state.data[view];
-  const clinical = view === "records" ? state.data.clinical : undefined;
-  if (!changed("secondary", [view, data, clinical, view === "memory" && state.data.records?.map(r => r.id)])) return;
-  const nodes = [];
-  if (!data) nodes.push(unavailable(view, titles[view].toLowerCase()));
-  if (view === "records") {
-    if (!clinical) nodes.push(unavailable("clinical", "clinical records"));
-    const unique = new Map([...(clinical || []), ...(data || [])].map(record => [record.id, record]));
-    data = [...unique.values()].sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at));
+  return box;
+}
+function alertCard(alert) {
+  const member = alert.member, first = member.display_name.split(" ")[0], key = alert.id;
+  const total = alert.signals.length;
+  const card = node("section", undefined, "alert");
+  card.setAttribute("aria-label", "Needs attention: " + member.display_name);
+  const head = node("div", undefined, "alert-head");
+  head.append(chip("Needs attention · " + member.display_name, "badge"), meta("Checked " + dateLabel(alert.detected_at, true)));
+  const flow = node("ol", undefined, "flow");
+  alert.signals.forEach((s, i) => flow.append(signalCard(s, i, member)));
+  const lines = wires(total);
+  const insight = node("div", undefined, "insight");
+  const evidence = node("ol", undefined, "evidence");
+  for (const s of alert.signals) {
+    const li = node("li");
+    li.append(node("strong", s.label), node("span", " · " + dateLabel(s.occurred_at, true), "meta"), p(s.finding),
+      button("Read " + s.source_name, () => source(s.source_id, member)));
+    evidence.append(li);
   }
-  for (const item of data || []) {
-    const row = node("article", undefined, "row");
-    if (view === "records") {
-      row.append(meta(dateLabel(item.occurred_at) + " · " + (types[item.source_type] || "Source")), node("h3", item.source_name), p(item.payload.text), sourceLink(item.id));
-    } else {
-      const origin = state.data.records?.find(source => source.id === item.source_id);
-      const attribution = origin?.source_name.startsWith("Caregiver conversation (") ? origin.source_name : types[item.source_type];
-      row.append(meta(dateLabel(item.observed_at) + " · " + (attribution || "Record") + (item.supersedes_id ? " · Corrected" : "")), p(item.content), sourceLink(item.source_id));
-      if (self() && item.source_type === "patient") row.append(button("Correct in conversation", () => {
-        go("conversation"); fill("Actually, I meant ");
-      }));
+  const missed = node("div", undefined, "missed");
+  missed.append(node("h4", "Why either caregiver alone could miss this"));
+  for (const s of alert.signals) {
+    const line = node("p");
+    line.append(node("strong", s.label + ". "), s.alone);
+    missed.append(line);
+  }
+  insight.append(node("small", "Flagged by a fixed cross-source rule · potential health concern", "eyebrow"), node("h3", alert.title + " for " + first),
+    node("p", alert.summary, "insight-text"), meta(alert.framing), node("h4", "Supporting evidence"), evidence, missed,
+    actions(button(alert.action.label, () => ask(member, alert.action.prompt), "primary"),
+      button("Open " + first + "’s records", () => openFor(member, "records"))),
+    node("p", alert.safety, "safety"), details("How STAR checks this", p(alert.rule)));
+  const stepper = actions();
+  const intro = node("p", "STAR found " + total + " separate signals for " + first + ". Each one came from a different source.", "lede");
+  card.append(head, node("h2", "Four signals, one pattern"), intro, flow, lines, insight, stepper);
+  const show = step => {
+    state.reveal[key] = step;
+    saved("reveal." + key, String(step));
+    [...flow.children].forEach((li, i) => { li.hidden = i >= step; });
+    lines.classList.toggle("shown", step > total);
+    insight.hidden = step <= total;
+    const next = step < total ? button("Show next signal (" + (step + 1) + " of " + total + ")", () => show(step + 1), "primary")
+      : step === total ? button("Reveal STAR’s insight", () => show(step + 1), "primary") : null;
+    stepper.replaceChildren(...[next, step <= total && button("Show everything", () => show(total + 1)),
+      step > 1 && button("Replay", () => show(1))].filter(Boolean));
+  };
+  show(state.reveal[key] ?? Number(saved("reveal." + key) || 1));
+  return card;
+}
+function personCard(m, info) {
+  const card = node("article", undefined, "person-card");
+  const top = node("div", undefined, "member");
+  const identity = node("div", undefined, "identity");
+  identity.append(node("strong", m.display_name), node("small", m.access === "allowed" ? relationships[m.relationship] || "Family member" : "Not shared with you"));
+  top.append(avatar(m.display_name), identity);
+  card.append(top);
+  if (m.access !== "allowed") {
+    card.append(meta("Records stay private unless " + m.display_name.split(" ")[0] + " or a verified guardian shares them."));
+    card.classList.add("restricted");
+    return card;
+  }
+  if (!info) { card.append(meta("Loading…")); return card; }
+  const open = (info.tasks || []).filter(t => ["PROPOSED", "REQUESTED"].includes(t.state)).length;
+  const facts = [info.signals?.length ? chip(info.signals.length + " needs attention", "chip warn") : chip("No alerts", "chip calm"),
+    open && chip(open + " care update" + (open > 1 ? "s" : "")), info.fhir && chip(info.fhir.total + " records")].filter(Boolean);
+  const tags = node("div", undefined, "chips");
+  tags.append(...facts);
+  card.append(tags);
+  const visit = info.fhir?.encounters?.[0];
+  if (visit) card.append(meta("Last visit " + dayLabel(visit.date) + (visit.facility ? " · " + visit.facility : "")));
+  card.append(actions(button("Health chat", () => openFor(m, "conversation")), button("Records", () => openFor(m, "records"))));
+  return card;
+}
+async function loadHousehold() {
+  const actor = state.actor, seq = state.householdRequest = (state.householdRequest || 0) + 1;
+  const allowed = state.roster.filter(m => m.access === "allowed");
+  try {
+    const previous = state.household?.people || {};
+    const results = await Promise.all(allowed.map(async m => {
+      const [signals, tasks, fhir] = await Promise.all([api(memberPath(m, "signals")), api(memberPath(m, "tasks")),
+        previous[m.id]?.fhir || api(memberPath(m, "records"))]);
+      return {member: m, signals, tasks, fhir};
+    }));
+    if (actor !== state.actor || seq !== state.householdRequest) return;
+    state.household = {alerts: results.flatMap(r => r.signals.map(s => ({...s, member: r.member}))),
+      people: Object.fromEntries(results.map(r => [r.member.id, r]))};
+  } catch (e) {
+    if (actor !== state.actor || seq !== state.householdRequest) return;
+    if ([401, 403].includes(e.status)) return accessLost();
+    state.household = null;
+  }
+  if (state.view === "dashboard") renderDashboard();
+}
+function renderDashboard() {
+  const h = state.household;
+  if (!changed("secondary", ["dashboard", h && {a: h.alerts, p: Object.values(h.people).map(r => [r.signals, r.tasks, r.fhir?.total])}, state.roster])) return;
+  const nodes = [meta("A quick look at your family. Everything here is synthetic demo data.")];
+  if (h === undefined) nodes.push(meta("Loading your family…"));
+  else if (h === null) nodes.push(retryLine("Couldn't load your family overview.", loadHousehold));
+  else {
+    for (const alert of h.alerts) nodes.push(alertCard(alert));
+    if (!h.alerts.length) nodes.push(node("p", "Nothing needs your attention right now.", "quiet"));
+  }
+  const grid = node("div", undefined, "people");
+  grid.append(...state.roster.map(m => personCard(m, h?.people?.[m.id])));
+  nodes.push(node("h2", "Your family", "section-title"), grid);
+  const updates = h ? Object.values(h.people).flatMap(r => (r.tasks || []).filter(t => ["PROPOSED", "REQUESTED", "RESOLVED"].includes(t.state)).map(t => ({t, m: r.member}))) : [];
+  if (updates.length) {
+    nodes.push(node("h2", "Care updates", "section-title"));
+    for (const {t, m} of updates) {
+      const row = node("div", undefined, "row member");
+      const identity = node("div", undefined, "identity");
+      identity.append(node("strong", t.title || "Follow-up"), node("small", m.display_name + " · " + ({PROPOSED: "Waiting for your review", REQUESTED: "Request sent", RESOLVED: "Confirmed"}[t.state])));
+      row.append(identity, button("Open", () => openFor(m, "conversation")));
+      nodes.push(row);
     }
+  }
+  el("secondary").replaceChildren(...nodes);
+}
+async function fhirRecord(id) {
+  const member = state.member, g = state.generation, seq = ++state.sourceRequest;
+  el("source-person").textContent = member.display_name;
+  el("source-title").textContent = "Health record";
+  el("source-body").textContent = "Loading record…";
+  if (!el("source").open) el("source").showModal();
+  try {
+    const r = await api(memberPath(member, "records/" + id.split("/").map(encodeURIComponent).join("/")));
+    if (g !== state.generation || seq !== state.sourceRequest || !el("source").open) return;
+    el("source-title").textContent = r.title;
+    const body = el("source-body");
+    body.replaceChildren(meta([dayLabel(r.date), r.facility, r.type].filter(Boolean).join(" · ")));
+    if (r.text) body.append(node("div", r.text, "record-text document"));
+    const raw = details("Raw FHIR JSON", node("pre", JSON.stringify(r.resource, null, 2)));
+    if (!r.text) raw.open = true;
+    body.append(raw);
+  } catch (e) {
+    if (g !== state.generation || seq !== state.sourceRequest) return;
+    if ([401, 403].includes(e.status)) return accessLost();
+    el("source-body").replaceChildren(retryLine("This record could not be loaded.", () => fhirRecord(id)));
+  }
+}
+function recordRow(item, detail) {
+  const row = node("article", undefined, "row record");
+  row.append(meta([dayLabel(item.date), item.facility].filter(Boolean).join(" · ")), node("h3", item.title));
+  if (detail) row.append(p(detail));
+  row.append(button("View source record", () => fhirRecord(item.id)));
+  return row;
+}
+function renderRecords() {
+  const {fhir, records, clinical} = state.data;
+  if (!changed("secondary", ["records", fhir, records?.map(r => r.id), clinical?.map(r => r.id), state.facility])) return;
+  const nodes = [];
+  if (fhir === undefined) nodes.push(meta("Loading health records…"));
+  else if (fhir === null) nodes.push(retryLine("Couldn't load health records.", () => refresh()));
+  else if (!fhir.total) nodes.push(p("No records have been imported for this person yet."));
+  else {
+    nodes.push(meta(fhir.total + " records from " + fhir.facilities.length + " sources, as of " + dayLabel(fhir.as_of) + ". Open any item to read the original document or FHIR record."));
+    const tabs = node("div", undefined, "chips filters");
+    for (const f of [{name: "", count: fhir.total}, ...fhir.facilities]) {
+      const b = button((f.name || "All sources") + " · " + f.count, () => { state.facility = f.name; renderRecords(); }, "chip");
+      b.setAttribute("aria-pressed", String(state.facility === f.name));
+      tabs.append(b);
+    }
+    nodes.push(tabs);
+    const section = (title, items, draw, limit = 5) => {
+      const rows = items.filter(i => !state.facility || i.facility === state.facility).map(draw);
+      if (!rows.length) return;
+      nodes.push(node("h2", title, "section-title"), ...rows.slice(0, limit));
+      if (rows.length > limit) nodes.push(details("Show " + (rows.length - limit) + " more", ...rows.slice(limit)));
+    };
+    section("Documents", fhir.documents, d => {
+      const row = recordRow({...d, title: d.title}, d.excerpt ? d.excerpt + "…" : "");
+      row.querySelector("button").textContent = "Open document";
+      return row;
+    });
+    section("Conditions", fhir.conditions, c => recordRow(c, c.status && c.status[0].toUpperCase() + c.status.slice(1)));
+    section("Medications", fhir.medications, m => recordRow(m, m.status && m.status[0].toUpperCase() + m.status.slice(1)));
+    section("Visits", fhir.encounters, e => recordRow(e));
+    section("Immunizations", fhir.immunizations, i => recordRow(i));
+    section("Measurements", fhir.observations, o => recordRow(o, [o.value && "Latest " + o.value, o.count > 1 && o.count + " readings"].filter(Boolean).join(" · ")));
+  }
+  const unique = new Map([...(clinical || []), ...(records || [])].map(r => [r.id, r]));
+  const received = [...unique.values()].sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at));
+  if (received.length && !state.facility) {
+    const rows = received.map(item => {
+      const row = node("article", undefined, "row");
+      row.append(meta(dateLabel(item.occurred_at) + " · " + (types[item.source_type] || "Source")), node("h3", item.source_name), p(item.payload.text), sourceLink(item.id));
+      return row;
+    });
+    nodes.push(node("h2", "Received by STAR", "section-title"), meta("Caregiver reports, device readings and clinic updates that reached STAR directly."), ...rows.slice(0, 5));
+    if (rows.length > 5) nodes.push(details("Show " + (rows.length - 5) + " more", ...rows.slice(5)));
+  }
+  el("secondary").replaceChildren(...nodes);
+}
+function renderKnown() {
+  const memory = state.data.memory;
+  if (state.view !== "conversation" || !changed("known", [memory, state.data.records?.map(r => r.id)])) return;
+  if (!memory?.length) { el("known").replaceChildren(); return; }
+  const rows = memory.map(item => {
+    const origin = state.data.records?.find(source => source.id === item.source_id);
+    const attribution = origin?.source_name.startsWith("Caregiver conversation (") || item.source_type === "care_team" ? origin?.source_name : types[item.source_type];
+    const row = node("div", undefined, "row");
+    row.append(meta(dateLabel(item.observed_at) + " · " + (attribution || "Record") + (item.supersedes_id ? " · Corrected" : "")), p(item.content), sourceLink(item.source_id));
+    if (self() && item.source_type === "patient") row.append(button("Correct in conversation", () => fill("Actually, I meant ")));
+    return row;
+  });
+  const panel = details("What STAR knows about " + (self() ? "you" : name().split(" ")[0]) + " (" + rows.length + ")", ...rows);
+  panel.className = "known";
+  el("known").replaceChildren(panel);
+}
+function starters() {
+  const first = name().split(" ")[0];
+  if (self()) return ["What do my records say about me?", "Who is my primary care provider?", "What have I told you recently?"];
+  return ["What did the caregivers report about " + first + " this week?", "Is anything different from " + first + "’s usual?",
+    "Why did STAR flag a possible change for " + first + "?", "Help me arrange a follow-up visit for " + first + "."];
+}
+function renderStarters() {
+  if (state.view !== "conversation" || !state.member || !changed("starters", [state.member.id, state.actor])) return;
+  el("starters").replaceChildren(...starters().map(text => {
+    const b = button(text, () => { if (!state.busy) { fill(text); el("chat-form").requestSubmit(); } }, "chip");
+    b.dataset.mutation = "starter";
+    return b;
+  }));
+}
+async function loadAdmin() {
+  const actor = state.actor;
+  try {
+    const result = await api("/v1/household/admin");
+    if (actor !== state.actor) return;
+    state.admin = result;
+  } catch (e) {
+    if (actor !== state.actor) return;
+    if ([401, 403].includes(e.status)) return accessLost();
+    state.admin = null;
+  }
+  if (state.view === "admin") renderAdmin();
+}
+const bases = {individual_access_self: "Own record", verified_legal_guardian: "Verified legal guardian", patient_consent_delegation: "Delegated by the patient", patient_directed_sharing: "Shared by the patient"};
+const words = text => (text || "").replaceAll("_", " ");
+function renderAdmin() {
+  const a = state.admin;
+  if (!changed("secondary", ["admin", a, state.roster, state.member?.id])) return;
+  const nodes = [meta(state.me ? "Using STAR as " + state.me.display_name + ". You see only grants and sources that involve people you may view." : "")];
+  if (a === undefined) { el("secondary").replaceChildren(...nodes, meta("Loading…")); return; }
+  if (a === null) { el("secondary").replaceChildren(...nodes, retryLine("Couldn't load administration.", loadAdmin)); return; }
+  nodes.push(node("h2", "People", "section-title"), familyList());
+  nodes.push(node("h2", "Sharing and permissions", "section-title"));
+  if (!a.grants.length) nodes.push(p("No sharing records for this account."));
+  for (const g of a.grants) {
+    const row = node("article", undefined, "row grant");
+    const own = g.grantee === g.subject;
+    row.append(node("h3", own ? g.subject + " · own record" : g.grantee + " can access " + g.subject),
+      meta([bases[g.basis] || words(g.basis), g.start && "From " + dayLabel(g.start) + (g.end ? " to " + dayLabel(g.end) : ""), g.since && "Since " + dayLabel(g.since), g.revocable && "Revocable"].filter(Boolean).join(" · ")));
+    const scopes = node("div", undefined, "chips");
+    scopes.append(...g.scopes.map(scope => chip(words(scope))));
+    row.append(scopes);
+    if (g.restrictions?.length) row.append(details("Restrictions (" + g.restrictions.length + ")", ...g.restrictions.map(r => p(r))));
+    if (g.revocation_method) row.append(meta(g.revocation_method));
     nodes.push(row);
   }
-  el("secondary").replaceChildren(...(nodes.length ? nodes : [p(view === "memory" ? "No information has been remembered for this person yet." : "No records have been received for this person yet.")]));
+  for (const d of a.denied) {
+    const row = node("div", undefined, "row");
+    row.append(node("h3", d.grantee + " → " + d.subject), meta(d.status === "explicitly_denied" ? "Explicitly denied by the patient" : "Not shared"));
+    if (d.note) row.append(p(d.note));
+    nodes.push(row);
+  }
+  for (const l of a.legal_authority) {
+    const row = node("div", undefined, "row");
+    row.append(node("h3", "Legal authority · " + l.subject), meta(l.status === "verified" ? words(l.authority_type) + " · verified" : "None on file"));
+    if (l.note) row.append(p(l.note));
+    nodes.push(row);
+  }
+  if (a.principles.length) nodes.push(details("How access works", ...a.principles.map(x => p(x)), ...(a.revocation ? [meta("Revocation: " + a.revocation)] : [])));
+  nodes.push(node("h2", "Connected sources", "section-title"), node("h3", "Practices and care facilities", "subhead"));
+  for (const f of a.facilities) {
+    const row = node("div", undefined, "row member");
+    const identity = node("div", undefined, "identity");
+    identity.append(node("strong", f.name), node("small", f.type));
+    const links = node("div", undefined, "chips");
+    links.append(...f.members.map(m => chip(m.person.split(" ")[0] + " · " + words(m.association_type) + (m.status === "ended" ? " (past)" : ""), m.status === "ended" ? "chip" : "chip calm")));
+    identity.append(links);
+    row.append(identity);
+    nodes.push(row);
+  }
+  if (a.networks.length) {
+    nodes.push(node("h3", "Health information networks", "subhead"));
+    for (const n of a.networks) {
+      const row = node("div", undefined, "row");
+      row.append(node("strong", n.name), meta("Modeled for this demo"), p(n.description));
+      if (n.note) row.append(details("Boundary", p(n.note)));
+      nodes.push(row);
+    }
+  }
+  nodes.push(node("h3", "Continuous monitoring", "subhead"));
+  for (const d of a.monitoring) {
+    const row = node("div", undefined, "row member");
+    const identity = node("div", undefined, "identity");
+    identity.append(node("strong", d.name), node("small", [d.person, d.metrics.map(words).join(", "), d.sync, d.last_reading && "Last reading " + dateLabel(d.last_reading, true)].filter(Boolean).join(" · ")));
+    row.append(identity, chip("Connected", "chip calm"));
+    nodes.push(row);
+  }
+  for (const d of a.available) {
+    const row = node("div", undefined, "row member");
+    const identity = node("div", undefined, "identity");
+    identity.append(node("strong", d.name), node("small", d.examples));
+    const connect = button("Connect", null);
+    connect.disabled = true;
+    connect.title = "Not available in this demo";
+    row.append(identity, connect);
+    nodes.push(row);
+  }
+  el("secondary").replaceChildren(...nodes);
 }
 function render() {
   renderThread();
+  renderKnown();
+  renderStarters();
   renderSecondary();
   if (["review", "dismiss"].includes(state.sheet) && state.reviewed) {
     const previous = state.reviewed;
@@ -572,7 +919,8 @@ async function refresh() {
   if (!state.member) return;
   const g = state.generation, seq = ++state.request;
   const keys = Object.keys(paths).filter(k => {
-    if (k === "clinical") return state.view === "records";
+    if (k === "clinical" || k === "fhir") return state.view === "records";
+    if (k === "memory") return state.view === "conversation";
     return !["runs","timeline"].includes(k) || state.sheet === "presenter";
   });
   const read = async (key, path) => {
@@ -772,6 +1120,7 @@ setInterval(async () => {
   state.polling = true;
   try {
     await refresh();
+    if (state.view === "dashboard" && !state.sheet) await loadHousehold();
     if (state.sheet === "presenter") await systemStatus();
   } finally { state.polling = false; }
 }, 2500);
