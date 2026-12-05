@@ -165,7 +165,7 @@ def test_caregiver_symptom_is_not_patient_memory_and_child_cannot_ask_about_gran
     assert not [m for m in c.get(B + "/memory?kind=episodic", headers=EMILY).json() if m["category"] == "symptom"]
     leo = c.post("/v1/profiles/leo/chat", headers={"X-Acting-User": "leo"},
                  json={"message": "What medicine does Grandma take?", "client_message_id": "g"}).json()
-    assert leo["extraction_status"] == "access_refused" and "amlodipine" not in str(leo).lower()
+    assert leo["extraction_status"] == "access_refused" and "alzheimer" not in str(leo).lower()
     assert all(ctx["profile_id"] != "grace" for ctx in c.app.state.service.model.contexts[1:])
 
 

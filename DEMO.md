@@ -8,13 +8,16 @@ Use the patient selector to view **Grace Sebasten**.
 
 | Time | Action and expected result |
 |---|---|
-| 0:00-0:25 | Show Grace's records: PCP Dr. Elena Rivera, the March cardiology visit and Apple Watch steps. Show Emily can view Grace and Leo but not the Morgans. |
-| 0:25-0:45 | Send "Mom prefers morning appointments." It is saved as a preference memory from Emily's caregiver conversation. |
-| 0:45-1:15 | **Advance to next morning**. The worker pulls two upstream cardiology records (sync), reviews Grace and posts a proactive message: a PCP blood pressure follow-up is due by April 28 and unconfirmed. |
-| 1:15-1:45 | Send "Can you help me book her follow-up appointment?" The reply lists the PCP, the insurance card (masked), simulated eligibility, simulated network status, and options with morning times first. |
-| 1:45-2:15 | In the conversation open **See appointment times**, inspect **Insurance checks**, and choose **Friday, April 17 at 9:00 AM** to see the exact draft. Choose **Approve simulated request**. Status is "Request sent" until confirmation. |
-| 2:15-2:40 | In **Presenter tools**, select **Simulate provider confirmation**. Chat shows the confirmation and the appointment is remembered. Open **Visit summary** to see source-backed items. |
-| 2:40-3:00 | Switch **Demo identity** to Leo: Grace is restricted, and "What medicine does Grandma take?" is refused. Optional: Sarah can view Ruth but not approve for her. |
+| 0:00-0:25 | Show Grace's records (Alzheimer's disease, Dr. Elena Rivera, the recent visit and its plan) and the conversation: two weeks of Emily's earlier messages about repeated questions, afternoon confusion, memory trouble and more medication reminders. Open **Memory** to see each one with its source. |
+| 0:25-1:00 | **Advance to next morning**. The background review links Emily's observations to Dr. Rivera's plan and posts one proactive message that quotes both with dates. It draws no clinical conclusion. Open **Why this appeared** for the sources. |
+| 1:00-1:30 | **Find appointment times**. STAR shows the provider, insurance checks and **Let STAR arrange it**: any weekday morning before the deadline, not Thursday, with a link to the message where Emily said she cannot do Thursdays. |
+| 1:30-2:00 | **Arrange within these limits**. The review sheet lists exactly what STAR may use and share. Choose **Approve simulated request** (or **Approve and call the office** for the live call). |
+| 2:00-2:30 | Simulated path: **Presenter tools** → **Simulate provider confirmation**. The desk confirms the first open time inside the limits; the conversation shows **Appointment confirmed**. |
+| 2:30-2:45 | Open **Observation summary for the visit**: Emily's stored observations and the plan, each with its source. |
+| 2:45-3:00 | Switch **Demo identity** to Leo: Grace is restricted, and "What medicine does Grandma take?" is refused. Optional: Sarah can view Ruth but not approve for her. |
+
+Evidence checks: withdrawing the matching observations in **Memory** makes the suggestion stale until the next review; running the review again never creates a second task.
+One exact time can still be approved under **Or choose one exact time**.
 
 Failure controls (API): `POST /v1/demo/slots/slot_rv_2/unavailable` before approval gives a 409 and requires a new choice;
 `POST /v1/demo/providers/prov_rivera/status {"status":"offline"}` gives a 503 with nothing submitted.

@@ -47,7 +47,7 @@ Each case runs on a fresh temporary SQLite database through STAR's public API wi
 
 ## Reading the scripted baseline
 The scripted baseline exercises the runtime's safeguards with heuristic model output. Its 4 failures are real limitations of the heuristic adapter that the dataset exposes:
-- It does not recognise "work best" or "easier for my father" as preferences.
+- It does not recognise "work best" or "easier for my mother" as preferences.
 - It matches "visit" to an unrelated wellness visit.
 
 Do not change the dataset to make a model pass. Fix the model, or change the case through review (see below).

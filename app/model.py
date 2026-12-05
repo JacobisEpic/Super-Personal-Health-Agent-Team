@@ -55,6 +55,11 @@ def normalized(text):
     return tokens(text)
 
 
+CARE_OBSERVATIONS = [(r"\brepeat\w*", "repeated_questions"), (r"\bconfus\w*|\bdisoriented\b", "confusion"),
+                     (r"\b(remember\w*|forg[eo]t\w*|memory)\b", "memory_difficulty"), (r"\breminders?\b", "medication_reminders"),
+                     (r"\b(keeping track|keep track|overwhelmed)\b", "care_coordination"), (r"\b(wander\w*|agitat\w*)\b", "behavior_change")]
+
+
 def correction(text):
     return bool(re.search(r"\b(actually|correction|i meant|correct that|to clarify)\b", text, re.I))
 
@@ -101,6 +106,11 @@ class MockModel:
                                   canonical_key=prior["canonical_key"] if prior else symptom or sorted(routine)[0],
                                   source_excerpt=message, frequency=freq.group() if freq else None,
                                   time_window=window.group() if window else None, correction_of=prior["id"] if prior else None))
+            # Day-to-day changes a caregiver notices. Stored as an observation in their words, never as a symptom or diagnosis.
+            noticed = next((key for pattern, key in CARE_OBSERVATIONS if re.search(pattern, text)), None)
+            if not facts and noticed and positive and not prior:
+                facts.append(dict(kind="episodic", category="observation", canonical_key=noticed, source_excerpt=message,
+                                  frequency=None, time_window=None, correction_of=None))
             intent = "recorded" if facts else "acknowledge"
         return ChatOutput(facts=facts, reply=intent, reply_evidence_ids=ids)
 

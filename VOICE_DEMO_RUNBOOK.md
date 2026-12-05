@@ -14,18 +14,29 @@ Fictional patient data only. The only number dialed is `DEMO_CLINIC_PHONE_NUMBER
 
 | Step | Action | What the conversation shows |
 |---|---|---|
-| 1 | As Emily, select **Grace**. Presenter tools → advance to the morning review. | STAR's proactive follow-up for Grace's blood pressure recheck. |
-| 2 | **Find appointment times**. | Provider (Dr. Elena Rivera), insurance checks, upcoming real dates. |
-| 3 | Choose a time, e.g. Friday 9:00 AM, then **Review request**. | **Ready for your approval**. |
+| 1 | As Emily, select **Grace**. Presenter tools → advance to the morning review. | STAR's proactive message quoting Emily's observations and Dr. Rivera's plan. |
+| 2 | **Find appointment times**. | Provider, insurance checks, and **Let STAR arrange it** with the allowed dates and the Thursday Emily cannot do. |
+| 3 | **Arrange within these limits**. | **Ready for your approval**, listing what STAR may use and share. |
 | 4 | **Approve and call the office**. | **Calling the clinic**. The phone rings within a few seconds. |
-| 5 | Receptionist: answer, then say "Yes, Grace Sebasten is confirmed for Friday, \<date\> at 9 AM with Dr. Rivera." Let STAR hang up. | **Waiting for confirmation** for about 20 seconds after the call ends. |
+| 5 | Receptionist script below. Let STAR hang up. | **Waiting for confirmation** for about 10 to 20 seconds after the call ends. |
 | 6 | Wait. Nothing to click. | **Appointment confirmed** with the date; **Call details** shows the transcript and execution evidence. |
+
+### Receptionist script (use a handset or earbuds, not speakerphone)
+
+1. STAR asks for a weekday morning. Say: "That day is full. I have Thursday at 9 AM."
+2. STAR declines Thursday and asks for another day. Say: "I can do Friday at 9 AM."
+3. STAR asks: "To confirm, Grace Sebasten is booked for Friday, \<date\> at 9:00 AM with Dr. Elena Rivera?" Say: "Yes."
+4. STAR says "Thank you. Have a great day." and ends the call. Stay quiet.
+
+A plain "Yes" counts only as the answer to STAR's question naming the day and time. No confirmation number is needed.
+ElevenLabs' own success flag is shown under **Call details** and does not decide the result.
 
 ## Variations
 
-- **Different time:** confirm another time on the call. STAR shows **Ready for your approval** with the new time; nothing is saved until Emily approves it.
+- **Time outside the limits:** confirm a Thursday or an afternoon. STAR shows **Ready for your approval** with that time; nothing is saved until Emily approves it.
 - **Failed call:** decline or do not answer. STAR shows **Unable to confirm appointment** and saves nothing. It never redials; Presenter tools → **Simulate provider confirmation** still completes the request.
 - **No phone available:** use **Approve simulated request** instead of the call button, then **Simulate provider confirmation**.
+- **One exact time:** **Or choose one exact time** keeps the earlier flow; any other time then needs Emily's approval.
 
 ## If something goes wrong
 

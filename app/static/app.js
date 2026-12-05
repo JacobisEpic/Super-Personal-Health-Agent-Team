@@ -257,6 +257,18 @@ function dismissSuggestion(task) {
     actions(button("Dismiss suggestion", () => transition(task, "dismiss"), "primary"), button("Cancel", () => el("sheet").close())));
   state.reviewed = task;
 }
+function authorizedContext(a) {
+  // What the backend prepared for this request: nothing is added or reworded here.
+  const rows = [["Follow-up requested by the clinician", a.reason], ["Clinician", a.provider], ["Allowed times", a.appointment],
+    ["Remembered scheduling preferences", (a.preferences || []).join(" ")],
+    ["Days ruled out by what you told me", a.constraints ? (a.constraints.busy.map(b => b.label).join(", ") || "None on file") : ""],
+    ["Shared with the office", [a.patient, a.insurance, "requested by " + a.requested_by].filter(Boolean).join(" · ")]];
+  return rows.filter(r => r[1]).map(([label, text]) => {
+    const row = node("div", undefined, "row");
+    row.append(meta(label), p(text));
+    return row;
+  });
+}
 function reviewTask(task, insight) {
   const approval = button("Approve simulated request", () => transition(task, "approve"), "primary");
   approval.dataset.mutation = "approve";
@@ -267,9 +279,12 @@ function reviewTask(task, insight) {
     call.dataset.mutation = "approve";
     choices.splice(1, 0, call);
   }
+  const bounded = task.authorized?.constraints;
   showSheet("review", "Review appointment request",
-    meta("To the simulated scheduling desk"), node("blockquote", task.draft),
-    p("Only this draft will be shared with the simulated scheduling desk." + (choices.length > 2 ? " Calling places one real phone call to the demo office number." : "")),
+    meta(bounded ? "What STAR may use to arrange this visit" : "To the simulated scheduling desk"),
+    ...(task.authorized ? authorizedContext(task.authorized) : [node("blockquote", task.draft)]),
+    p(bounded ? "STAR may accept any time inside these limits. A time outside them is not saved until you approve it." : "Only this request will be shared with the scheduling desk.")
+      , ...(choices.length > 2 ? [meta("Calling places one real phone call to the demo office number.")] : []),
     details("Why STAR brought this up", evidence(insight)), actions(...choices));
   state.reviewed = task;
 }
@@ -315,8 +330,19 @@ function appointmentOptions(task, insight, found) {
     }, "Preparing the request…")));
     return row;
   });
-  parts.push(...slots.slice(0, 3));
-  if (slots.length > 3) parts.push(details("More times", ...slots.slice(3)));
+  if (found.constraints && mayAct()) {
+    const ruledOut = found.calendar?.busy || [];
+    parts.push(node("h3", "Let STAR arrange it"), p("Any " + found.constraints.label.replace(/^a /, "") + "."),
+      ...(ruledOut.length ? [meta("Not " + ruledOut.map(b => b.label).join(", ") + ": “" + ruledOut[0].reason + "”"), sourceLink(ruledOut[0].source_id, "Read what you told me")] : []),
+      actions(button("Arrange within these limits", () => mutate(async () => {
+        const prepared = await api(taskPath(task, "request"), {mode: "constraints"});
+        reviewTask(prepared.task, insight);
+      }, "Preparing the request…"), "primary")));
+    parts.push(details("Or choose one exact time", ...slots));
+  } else {
+    parts.push(...slots.slice(0, 3));
+    if (slots.length > 3) parts.push(details("More times", ...slots.slice(3)));
+  }
   showSheet("options", "Appointment times", ...parts);
 }
 function findTimes(task, insight) {
@@ -335,7 +361,7 @@ function visitSummary(task) {
     });
     const content = [meta(summary.appointment || summary.patient), ...rows.slice(0, 3)];
     if (rows.length > 3) content.push(details("More from the record", ...rows.slice(3)));
-    showSheet("summary", "Visit summary", ...content, meta(summary.disclaimer));
+    showSheet("summary", "Summary for the visit", ...content, meta(summary.disclaimer));
   }, "Loading visit summary…");
 }
 const stages = {ready_for_approval: "Ready for your approval", calling: "Calling the clinic", waiting: "Waiting for confirmation", confirmed: "Appointment confirmed", unable_to_confirm: "Unable to confirm appointment"};
@@ -364,7 +390,7 @@ function renderUpdate(task, insight, confirmation, message) {
     const provider = task?.actions.find(a => a.event_type === "REQUESTED")?.payload?.shared?.provider;
     if (provider) row.append(p(provider));
     row.append(meta((confirmation?.source_name?.startsWith("Phone call") ? "Confirmed by phone with the demo office" : "Simulated confirmation") + ". Attendance is unknown."));
-    if (task) row.append(button("Visit summary", () => visitSummary(task)));
+    if (task) row.append(button("Observation summary for the visit", () => visitSummary(task)));
     const sid = confirmation?.id || task.resolution_event_id;
     if (sid) row.append(sourceLink(sid, "Read confirmation"));
     if (task?.voice?.conversation_id) row.append(callDetails(task));
