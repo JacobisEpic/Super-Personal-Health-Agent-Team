@@ -174,3 +174,11 @@ button.chip[aria-pressed="true"] { background: var(--accent); color: white; bord
   #synthetic { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .signal, .insight, .wires.shown .wire { animation: none; stroke-dashoffset: 0; } }
+.sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; margin-top: 14px; align-items: start; }
+.source-card { padding: 18px; border: 1px solid var(--line); border-radius: 12px; background: #fffefa; }
+.source-card .avatar { border-radius: 8px; margin-bottom: 10px; }
+.source-card h3 { font-size: 17px; }
+.source-card > .chip { margin: 6px 0 12px; }
+.record-line { display: block; width: 100%; text-align: left; padding: 8px 0; min-height: 0; border-top: 1px solid var(--line); border-radius: 0; font-weight: 400; font-size: 14px; }
+.record-line small { display: block; color: var(--muted); font-size: 12px; }
+.record-line:hover { background: var(--soft); }

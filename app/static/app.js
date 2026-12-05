@@ -737,40 +737,64 @@ function recordRow(item, detail) {
 }
 function renderRecords() {
   const {fhir, records, clinical} = state.data;
-  if (!changed("secondary", ["records", fhir, records?.map(r => r.id), clinical?.map(r => r.id), state.facility])) return;
+  if (!changed("secondary", ["records", fhir, records?.map(r => r.id), clinical?.map(r => r.id), state.recordMode])) return;
   const nodes = [];
   if (fhir === undefined) nodes.push(meta("Loading health records…"));
   else if (fhir === null) nodes.push(retryLine("Couldn't load health records.", () => refresh()));
   else if (!fhir.total) nodes.push(p("No records have been imported for this person yet."));
   else {
-    nodes.push(meta(fhir.total + " records from " + fhir.facilities.length + " sources, as of " + dayLabel(fhir.as_of) + ". Open any item to read the original document or FHIR record."));
+    nodes.push(meta(fhir.total + " records from " + fhir.facilities.length + " sources, as of " + dayLabel(fhir.as_of) + ". This is the original data from each source. Open any item to read the document or FHIR record."));
+    const mode = state.recordMode || "source";
     const tabs = node("div", undefined, "chips filters");
-    for (const f of [{name: "", count: fhir.total}, ...fhir.facilities]) {
-      const b = button((f.name || "All sources") + " · " + f.count, () => { state.facility = f.name; renderRecords(); }, "chip");
-      b.setAttribute("aria-pressed", String(state.facility === f.name));
+    for (const [key, text] of [["source", "By source"], ["type", "By record type"]]) {
+      const b = button(text, () => { state.recordMode = key; renderRecords(); }, "chip");
+      b.setAttribute("aria-pressed", String(mode === key));
       tabs.append(b);
     }
     nodes.push(tabs);
-    const section = (title, items, draw, limit = 5) => {
-      const rows = items.filter(i => !state.facility || i.facility === state.facility).map(draw);
-      if (!rows.length) return;
-      nodes.push(node("h2", title, "section-title"), ...rows.slice(0, limit));
-      if (rows.length > limit) nodes.push(details("Show " + (rows.length - limit) + " more", ...rows.slice(limit)));
-    };
-    section("Documents", fhir.documents, d => {
-      const row = recordRow({...d, title: d.title}, d.excerpt ? d.excerpt + "…" : "");
-      row.querySelector("button").textContent = "Open document";
-      return row;
-    });
-    section("Conditions", fhir.conditions, c => recordRow(c, c.status && c.status[0].toUpperCase() + c.status.slice(1)));
-    section("Medications", fhir.medications, m => recordRow(m, m.status && m.status[0].toUpperCase() + m.status.slice(1)));
-    section("Visits", fhir.encounters, e => recordRow(e));
-    section("Immunizations", fhir.immunizations, i => recordRow(i));
-    section("Measurements", fhir.observations, o => recordRow(o, [o.value && "Latest " + o.value, o.count > 1 && o.count + " readings"].filter(Boolean).join(" · ")));
+    const kinds = [["Document", fhir.documents], ["Condition", fhir.conditions], ["Medication", fhir.medications],
+      ["Visit", fhir.encounters], ["Immunization", fhir.immunizations], ["Measurement", fhir.observations]];
+    if (mode === "source") {
+      const grid = node("div", undefined, "sources");
+      const names = [...fhir.facilities.map(f => f.name), "Other sources"];
+      names.forEach((facility, index) => {
+        const items = kinds.flatMap(([kind, list]) => list.filter(i => (i.facility || "Other sources") === facility).map(i => ({...i, kind})));
+        if (!items.length) return;
+        const card = node("article", undefined, "source-card");
+        card.append(node("span", initials(facility), "avatar"), node("h3", facility),
+          meta(items.length + " records"), chip("Original · synthetic FHIR R4"));
+        const lines = items.map((item, n) => {
+          const line = button("", () => fhirRecord(item.id), "record-line");
+          line.append(node("span", item.title + " · " + dayLabel(item.date)), node("small", item.kind + " · #" + (index + 1) + "-" + (n + 1)));
+          return line;
+        });
+        card.append(...lines.slice(0, 8));
+        if (lines.length > 8) card.append(details("Show " + (lines.length - 8) + " more", ...lines.slice(8)));
+        grid.append(card);
+      });
+      nodes.push(grid);
+    } else {
+      const section = (title, items, draw, limit = 5) => {
+        const rows = items.map(draw);
+        if (!rows.length) return;
+        nodes.push(node("h2", title, "section-title"), ...rows.slice(0, limit));
+        if (rows.length > limit) nodes.push(details("Show " + (rows.length - limit) + " more", ...rows.slice(limit)));
+      };
+      section("Documents", fhir.documents, d => {
+        const row = recordRow(d, d.excerpt ? d.excerpt + "…" : "");
+        row.querySelector("button").textContent = "Open document";
+        return row;
+      });
+      section("Conditions", fhir.conditions, c => recordRow(c, c.status && c.status[0].toUpperCase() + c.status.slice(1)));
+      section("Medications", fhir.medications, m => recordRow(m, m.status && m.status[0].toUpperCase() + m.status.slice(1)));
+      section("Visits", fhir.encounters, e => recordRow(e));
+      section("Immunizations", fhir.immunizations, i => recordRow(i));
+      section("Measurements", fhir.observations, o => recordRow(o, [o.value && "Latest " + o.value, o.count > 1 && o.count + " readings"].filter(Boolean).join(" · ")));
+    }
   }
   const unique = new Map([...(clinical || []), ...(records || [])].map(r => [r.id, r]));
   const received = [...unique.values()].sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at));
-  if (received.length && !state.facility) {
+  if (received.length) {
     const rows = received.map(item => {
       const row = node("article", undefined, "row");
       row.append(meta(dateLabel(item.occurred_at) + " · " + (types[item.source_type] || "Source")), node("h3", item.source_name), p(item.payload.text), sourceLink(item.id));
