@@ -89,9 +89,11 @@ def run_login(tmp_path, callback, tokens, existing=None, timeout=5):
         query = callback(params)
         def deliver():
             try:
-                urlopen(params["redirect_uri"] + "?" + query, timeout=5).read()
+                with urlopen(params["redirect_uri"] + "?" + query, timeout=5) as response:
+                    response.read()
             except HTTPError as exc:
-                seen["callback_status"] = exc.code
+                with exc:
+                    seen["callback_status"] = exc.code
         threading.Thread(target=deliver, daemon=True).start()
     return store, http, seen, (lambda: auth.login(store, browser, port=0, timeout=timeout, http=http))
 
