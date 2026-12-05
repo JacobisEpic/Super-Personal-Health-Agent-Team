@@ -27,7 +27,7 @@ def validate_candidate(candidate, context):
     for ref in candidate.evidence:
         fact = None
         if ref.role == "patient_report" or (ref.role == "possible_context" and sources[ref.id]["type"] != "environment"):
-            categories = {"symptom"} if ref.role == "patient_report" else {"clinical_fact", "routine"}
+            categories = {"symptom"} if ref.role == "patient_report" else {"clinical_fact", "clinical_encounter", "routine"}
             matches = [f for f in context["facts"] if f["source_id"] == ref.id and f["category"] in categories
                        and (not ref.memory_id or ref.memory_id == f["id"])]
             if len(matches) != 1 or (ref.role == "patient_report" and sources[ref.id]["type"] != "patient"):
