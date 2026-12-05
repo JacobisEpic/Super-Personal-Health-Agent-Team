@@ -104,6 +104,9 @@ def task_detail(db, pid, tid):
     task["revision"] = sha256(encode([task["draft"], task["evidence"]]).encode()).hexdigest()
     task["evidence_current"] = evidence_current(db, pid, task["evidence"])
     task["actions"] = rows(db, "SELECT * FROM actions WHERE profile_id=? AND task_id=? ORDER BY rowid", (pid, tid))
+    request = one(db, "SELECT status FROM requests WHERE profile_id=? AND task_id=?", (pid, tid))
+    task["request_status"] = request["status"] if request else None
+    task["coordinated"] = bool(one(db, "SELECT id FROM tool_calls WHERE profile_id=? AND task_id=? LIMIT 1", (pid, tid)))
     return task
 
 
@@ -122,6 +125,9 @@ def act(db, pid, tid, action, client_id, expected_revision=None, actor="patient"
         raise HTTPException(409, "The proposed request changed. Inspect the updated draft before approving.")
     if action == "APPROVED" and not task["evidence_current"]:
         raise HTTPException(409, "Patient evidence changed. Review the updated report before approving.")
+    if action == "APPROVED" and not one(db, "SELECT task_id FROM requests WHERE task_id=?", (tid,)) and \
+            one(db, "SELECT id FROM tool_calls WHERE profile_id=? AND task_id=? LIMIT 1", (pid, tid)):
+        raise HTTPException(409, "Choose an appointment option to prepare the request before approval.")
     request = submit_request(db, pid, tid, actor) if action == "APPROVED" else None
     audit(db, pid, tid, action, actor, client_id)
     if action == "APPROVED":

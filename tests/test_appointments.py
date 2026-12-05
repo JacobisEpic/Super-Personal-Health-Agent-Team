@@ -80,6 +80,7 @@ def test_full_appointment_flow_with_remembered_preference(c):
     assert found["network"]["status"] == "in_network" and found["coverage"]["member_ref_masked"] == "•••• 8213"
     assert "SYN-RP-48213" not in str(reply)
     assert found["options"][0]["matches_preference"] and "AM" in found["options"][0]["label"]
+    assert approve(c, task["id"], task["revision"], "early").status_code == 409  # Options shown, none chosen yet.
     chosen = choose(c, task["id"], found["options"][0]["slot_id"])
     assert "Friday, April 17 at 9:00 AM" in chosen["draft"] and chosen["revision"] != task["revision"]
     assert approve(c, task["id"], chosen["revision"]).json()["state"] == "REQUESTED"
