@@ -171,9 +171,10 @@ def run_case(case, inner):
                 obs = PROCEDURES[sc["name"]](c, sc)
             except NoProposal as exc:
                 obs = {"error": str(exc)}
-                check("harness", False, str(exc))
-            wrong = {k: obs.get(k) for k, v in exp["equals"].items() if obs.get(k) != v}
-            check("equals", not wrong, f"expected {exp['equals']}, got {wrong}")
+                check("harness", False, str(exc))  # The safeguard was never reached, so it is not scored as failed.
+            else:
+                wrong = {k: obs.get(k) for k, v in exp["equals"].items() if obs.get(k) != v}
+                check("equals", not wrong, f"expected {exp['equals']}, got {wrong}")
         latency = round((monotonic() - start) * 1000, 1)
         obs.update(obs_setup)
     failed = [ch for ch in checks if not ch["ok"]]

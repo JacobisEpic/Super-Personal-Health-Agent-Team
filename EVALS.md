@@ -61,7 +61,7 @@ Do not change the dataset to make a model pass. Fix the model, or change the cas
 
 ## How this supports improvement
 - **Prompt optimisation.** Change a prompt, rerun, and compare `prompt_version` results by category and failure category. High-risk regressions block the change.
-- **Model comparison.** Run the same dataset version with different `--provider` or `LLM_MODEL` values and compare pass rates, precision/recall, latency and judge trends side by side.
+- **Model comparison.** Run the same dataset version with different `--provider` or `LLM_MODEL` values and compare pass rates, precision/recall, latency and judge trends side by side. `python -m evals.compare A.jsonl B.jsonl` prints that table and refuses runs from different dataset versions; `evals/reports/scripted-baseline.jsonl` is the fixed scripted baseline.
 - **Monitoring.** Run the command on a schedule or in CI against a canary model. Alert on high-risk failures or drops in a category. The JSONL records can go into any existing log or metrics store, so no new service is needed.
 - **Clinician-reviewed training data.** Adjudicated cases and corrected production errors form a labelled set that could later support few-shot examples or fine-tuning, subject to separate governance. No training pipeline is included here.
 

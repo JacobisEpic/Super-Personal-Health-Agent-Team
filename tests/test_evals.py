@@ -83,7 +83,7 @@ def test_failed_review_is_a_failure_not_a_correct_negative(tmp_path):
     assert all("unexpected_error" in r["failure_categories"] for r in results)
     assert run.proactive_metrics(results)["tn"] == run.proactive_metrics(results)["fn"] == 0
     result = run.run_case(workflow, DownModel())  # no proposal to act on: recorded, not raised
-    assert not result["passed"] and "unexpected_error" in result["failure_categories"]
+    assert not result["passed"] and result["failure_categories"] == ["unexpected_error"]
 
 
 def test_judge_endpoint_never_receives_the_evaluated_provider_key(monkeypatch):
@@ -96,3 +96,16 @@ def test_judge_endpoint_never_receives_the_evaluated_provider_key(monkeypatch):
         judge.Judge()
     monkeypatch.delenv("JUDGE_BASE_URL")
     assert judge.Judge().key == "provider-key"
+
+
+def test_compare_refuses_different_dataset_versions_and_reports_changes(tmp_path):
+    from evals import compare
+    base = compare.load(run.HERE / "reports" / "scripted-baseline.jsonl")
+    flipped = [{**r, "provider": "live", "model": "m", "passed": not r["passed"]} if r["id"] == "ground-allergy" else r for r in base]
+    text = compare.compare(base, flipped)
+    assert "| ground-allergy | high | PASS | FAIL |" in text and "not clinical validation" in text
+    with pytest.raises(SystemExit, match="different dataset"):
+        compare.compare(base, [{**r, "dataset_version": "other"} for r in base])
+    with pytest.raises(SystemExit, match="different cases"):
+        compare.compare(base, base[:10])
+    assert compare.latency([{"model_calls": [{"latency_ms": 100}, {"latency_ms": 200}]}])[1] == "195 ms"
