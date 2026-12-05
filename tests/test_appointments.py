@@ -170,3 +170,10 @@ def test_missing_identity_fails_closed_everywhere(c):
     assert c.post("/v1/demo/slots/slot_rv_1/unavailable").status_code == 401
     assert c.post("/v1/demo/reset", json={}).status_code == 401
     assert c.post("/v1/demo/providers/prov_rivera/status", json={"status": "offline"}).status_code == 401
+
+
+def test_booking_for_another_member_never_coordinates_the_open_profile(c):
+    proposed(c)
+    reply = say(c, "I need help to book the earliest slot for Leo", "leo-slot")
+    assert reply["extraction_status"] != "coordinated" and "coordination" not in reply
+    assert c.get(B + "/tasks", headers=MAYA).json()[0]["state"] == "PROPOSED"

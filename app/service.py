@@ -153,7 +153,9 @@ class Service:
                                      "anything about them belongs in their own profile.")
                         status = "processed"
                         task = next((t for t in context["tasks"] if t["state"] == "PROPOSED"), None)
-                        if output.reply == "coordinate" and output.tools and task:
+                        if output.reply == "coordinate" and named:
+                            reply = "That request names another household member. Open their profile to arrange it."
+                        elif output.reply == "coordinate" and output.tools and task:
                             found = coordinate(db, pid, task["id"], actor)
                             reply, status = self.render_options(found), "coordinated"
                     if mids:
