@@ -124,3 +124,11 @@ def test_legacy_demo_store_keeps_its_history_and_frozen_clock_until_reset(tmp_pa
         assert "kept" in [m["content"] for m in c.get(B + "/messages", headers=MAYA).json()]
         c.post("/v1/demo/reset", headers=MAYA, json={}).raise_for_status()
         assert state(c)["clock"] == state(c)["anchor"] == "2026-12-05T15:30:00+00:00"
+
+
+def test_repeated_pollen_injection_within_a_minute_is_a_replay(c, today):
+    first = c.post("/v1/demo/environment/raj", headers=MAYA)
+    today.advance(seconds=20)
+    again = c.post("/v1/demo/environment/raj", headers=MAYA)
+    assert first.json()["created"] and again.status_code == 200 and not again.json()["created"]
+    assert again.json()["event_id"] == first.json()["event_id"]

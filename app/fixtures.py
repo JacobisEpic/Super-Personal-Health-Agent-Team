@@ -47,8 +47,10 @@ def fixture(pid, sid, source, name, kind, when, text, **payload):
 
 
 def pollen(pid, when):
-    return fixture(pid, f"pollen-{when[:16]}", "environment", "Simulated regional feed", "environment_observation",
-                   when, "High tree pollen reported for the synthetic New York region.")
+    """One observation per minute of demo time, so repeated injections within a minute are replays."""
+    minute = datetime.fromisoformat(when).replace(second=0, microsecond=0).isoformat()
+    return fixture(pid, f"pollen-{minute[:16]}", "environment", "Simulated regional feed", "environment_observation",
+                   minute, "High tree pollen reported for the synthetic New York region.")
 
 
 def morning_environment(db, when):
