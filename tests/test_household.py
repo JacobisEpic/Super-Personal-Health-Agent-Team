@@ -191,3 +191,9 @@ def test_passing_mentions_are_not_refused(c, text):
 @pytest.mark.parametrize("text", ["How is Daniel sleeping?", "Daniel has a bad cough.", "Show me Daniel's records"])
 def test_health_or_request_mentions_are_refused(c, text):
     assert say(c, "sarah", "sarah", text, "ask-" + str(len(text))).json()["extraction_status"] == "access_refused"
+
+
+def test_passing_mention_does_not_change_patient_memory(c):
+    before = c.get("/v1/profiles/sarah/memory", headers=as_user("sarah")).json()
+    say(c, "sarah", "sarah", "Actually, Daniel runs outside in the mornings, not me.", "daniel-runs").raise_for_status()
+    assert c.get("/v1/profiles/sarah/memory", headers=as_user("sarah")).json() == before

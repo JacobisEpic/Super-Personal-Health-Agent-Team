@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from .access import MEMBERS, relationship, sensitive_mentions
+from .access import MEMBERS, mentioned_members, relationship, sensitive_mentions
 from .context import is_negated, retrieve
 from .domain import ChatOutput, ReviewOutput
 from .coordination import coordinate, label, seed_directory
@@ -126,7 +126,9 @@ class Service:
                         seen = set()
                         # A caregiver's first-person words never become the patient's symptoms; their preferences
                         # and observations about the patient are kept, attributed by the caregiver conversation source.
-                        for fact in (f for f in output.facts if actor == pid or f.category in {"preference", "observation"}):
+                        # A message naming another household member may describe that person, so nothing is extracted.
+                        named = mentioned_members(actor, body.message) - {pid}
+                        for fact in (f for f in output.facts if not named and (actor == pid or f.category in {"preference", "observation"})):
                             if fact.source_excerpt not in body.message or any(
                                 part and part.lower() not in fact.source_excerpt.lower()
                                 for part in (fact.frequency, fact.time_window)
