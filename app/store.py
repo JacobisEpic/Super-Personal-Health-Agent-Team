@@ -209,5 +209,9 @@ def insert_event(db, event, stable_id=None):
         value = {k: payload.get(k) for k in ("device_id", "observation_type", "value", "unit")}
         add_memory(db, pid, source, "episodic", "wearable", payload["observation_type"], payload["text"], value,
                    mid=f"mem_{sid}" if stable_id else None)
+    elif event.source_type == "care_team":
+        # A paid caregiver's end-of-visit note, kept in the caregiver's words and never promoted to a symptom.
+        add_memory(db, pid, source, "episodic", "visit_report", sid, payload["text"], {},
+                   mid=f"mem_{sid}" if stable_id else None)
     db.execute("UPDATE profiles SET dirty=1 WHERE id=?", (pid,))
     return source, True

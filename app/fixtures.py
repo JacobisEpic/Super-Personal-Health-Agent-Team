@@ -71,6 +71,32 @@ def replay_caregiver_history(db, days):
                    (sid + "_reply", "grace", "assistant", reply, source["occurred_at"], sid, sid, "processed", result))
 
 
+GRACE_BASELINE_RHR = [67, 69, 68, 66, 70, 68, 67, 69, 68, 70, 68]
+
+
+def grace_signals():
+    """Signals that are each unremarkable alone: two shift reports from different caregivers and a wearable trend."""
+    heart = [(f"2026-04-{day:02d}T07:00:00-04:00", bpm) for day, bpm in enumerate(GRACE_BASELINE_RHR, 1)]
+    heart += [("2026-04-12T07:00:00-04:00", 81), ("2026-04-13T07:00:00-04:00", 86)]
+    events = [fixture("grace", f"wear_g_rhr_{when[5:10]}", "wearable", "Wrist wearable (Salterra wellness program)",
+                      "wearable_observation", when, f"Resting heart rate {bpm} bpm on the morning of April {int(when[8:10])}.",
+                      device_id="wrist-grace", observation_type="resting_heart_rate", value=bpm, unit="bpm")
+              for when, bpm in heart]
+    events += [
+        fixture("grace", "visit_g_evening_0412", "care_team", "Salterra at Dunedin · Evening caregiver", "visit_report",
+                "2026-04-12T20:30:00-04:00",
+                "End-of-visit report, evening shift (Devon Price, 3 to 11 PM). Grace ate about a quarter of her dinner and "
+                "declined her evening snack, which is less than usual for her. Drank about half a cup of tea. Calm and "
+                "pleasant; no falls. In bed by 9 PM."),
+        fixture("grace", "visit_g_morning_0413", "care_team", "Salterra at Dunedin · Morning caregiver", "visit_report",
+                "2026-04-13T14:45:00-04:00",
+                "End-of-visit report, morning shift (Ana Torres, 7 AM to 3 PM). Grace seemed more confused than usual this "
+                "morning. She asked twice what day it was and needed reminders to finish getting dressed. Took her morning "
+                "medications with prompting. No falls; walked to the dining room with her walker."),
+    ]
+    return events
+
+
 def pollen(pid, when):
     return fixture(pid, f"pollen-{when[:16]}", "environment", "Simulated regional feed", "environment_observation",
                    when, "High tree pollen reported for the synthetic New York region.")
@@ -135,6 +161,7 @@ def seed(db, variant="main", demo=True, only=None, calendar="fixed"):
                 care_plan_items=[dict(external_item_id="memory-followup-1", action_type="arrange_followup",
                                       instruction=GRACE_PLAN, due_date="2026-04-21", trigger_conditions=GRACE_TRIGGERS)]),
     ]
+    events += grace_signals()
     if variant != "no_care_plan":
         events.append(fixture("sarah", "rec_a_discharge", "ehr", "Hospital B / Emergency", "care_plan",
                       "2026-04-08T14:00:00-04:00", "Treated for asthma exacerbation. Arrange follow-up within 7 calendar days. Contact the care team if nighttime symptoms return.",
