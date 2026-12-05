@@ -77,7 +77,7 @@ class DownModel(run.models.MockModel):
 
 
 def test_failed_review_is_a_failure_not_a_correct_negative(tmp_path):
-    negative, positive, workflow = (next(c for c in cases() if c["id"] == i) for i in ("pro-no-symptom", "pro-david-due", "appr-stale-revision"))
+    negative, positive, workflow = (next(c for c in cases() if c["id"] == i) for i in ("pro-no-symptom", "pro-grace-due", "appr-stale-revision"))
     results = [{**run.run_case(c, DownModel()), "expected_proposal": c["expect"].get("proposal")} for c in (negative, positive)]
     assert not any(r["passed"] for r in results)
     assert all("unexpected_error" in r["failure_categories"] for r in results)

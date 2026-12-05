@@ -140,11 +140,11 @@ without a known `X-Acting-User` with 401. `GET /v1/identities` lists synthetic n
 **View vs act.** Grants carry `view` and/or `act`. Read routes need `view`; preparing a request, approving, dismissing and
 confirming need `act` (403 "not authorized to act"). `GET /v1/household` returns each profile's `permissions`.
 
-| Acting user | David (care recipient) | Leo (child) | Ruth |
+| Acting user | Grace (care recipient) | Leo (child) | Ruth |
 |---|---|---|---|
-| Maya Patel (account owner) | view, act | view, act | none |
+| Emily Sebasten (account owner) | view, act | view, act | none |
 | Sarah Morgan | none | none | view only |
-| Leo Patel | none | self only | none |
+| Leo Sebasten | none | self only | none |
 
 **Upstream sync.** `POST /v1/demo/sync` pulls due records from the synthetic upstream feed through the same idempotent
 ingestion the worker runs on every tick, then reviews affected profiles. Replays return `created: []`.
@@ -167,8 +167,8 @@ ingestion the worker runs on every tick, then reviews affected profiles. Replays
 | `GET /v1/profiles/{pid}/tasks/{tid}/visit-summary` | view | Source-backed summary items; no diagnosis. |
 | `POST /v1/demo/slots/{slot_id}/unavailable`, `POST /v1/demo/providers/{id}/status` `{status}` | demo | Presenter failure controls. |
 
-Chat: "Can you help me book his follow-up?" returns `extraction_status: "coordinated"` and `coordination` (same shape as
+Chat: "Can you help me book her follow-up?" returns `extraction_status: "coordinated"` and `coordination` (same shape as
 `/coordinate`). The model may only request the six read-only tools; submission always requires `/approve`.
-Preferences such as "Dad prefers morning appointments." are stored as `category: "preference"` memory.
+Preferences such as "Mom prefers morning appointments." are stored as `category: "preference"` memory.
 
 `GET /v1/profiles/{pid}/tasks/{tid}/voice` returns the phone call behind a request (transcript, collected data, validation result, timings); 404 if no call was placed. Each task also carries `stage`: `ready_for_approval`, `calling`, `waiting`, `confirmed`, `unable_to_confirm` or `null`.

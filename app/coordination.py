@@ -18,12 +18,12 @@ PROVIDERS = {
     "prov_chen": {"name": "Dr. Lily Chen", "practice": "Primary care clinic", "specialty": "Primary care",
                   "provider_ref": "SYN-NPI-1002", "networks": ["synthetic-ppo"], "record": "rec_a_pcp"},
 }
-PCP = {"david": "prov_rivera", "maya": "prov_rivera"}
+PCP = {"grace": "prov_rivera", "emily": "prov_rivera"}
 # A structured stand-in for an insurance card on file. A card does not establish eligibility or network status.
 COVERAGE = {
-    "david": {"plan_id": "synthetic-silver-hmo", "plan_name": "Synthetic Medicare Advantage Silver HMO",
-            "member_ref": "SYN-DM-48213", "coverage_end": "2026-12-31"},
-    "maya": {"plan_id": "synthetic-ppo", "plan_name": "Synthetic Commercial PPO", "member_ref": "SYN-MP-30577", "coverage_end": "2026-12-31"},
+    "grace": {"plan_id": "synthetic-silver-hmo", "plan_name": "Synthetic Medicare Advantage Silver HMO",
+            "member_ref": "SYN-GS-48213", "coverage_end": "2026-12-31"},
+    "emily": {"plan_id": "synthetic-ppo", "plan_name": "Synthetic Commercial PPO", "member_ref": "SYN-ES-30577", "coverage_end": "2026-12-31"},
     "sarah": {"plan_id": "synthetic-ppo", "plan_name": "Synthetic Commercial PPO", "member_ref": "SYN-SM-77120", "coverage_end": "2026-12-31"},
 }
 SLOTS = [("slot_rv_1", "prov_rivera", "2026-04-16T15:30:00-04:00"), ("slot_rv_2", "prov_rivera", "2026-04-17T09:00:00-04:00"),
@@ -31,7 +31,7 @@ SLOTS = [("slot_rv_1", "prov_rivera", "2026-04-16T15:30:00-04:00"), ("slot_rv_2"
          ("slot_ch_1", "prov_chen", "2026-04-15T10:30:00-04:00"), ("slot_ch_2", "prov_chen", "2026-04-15T16:00:00-04:00")]
 # A structured stand-in for a connected calendar: weekly commitments (weekday 0 is Monday). Nothing is queried live,
 # and only the busy times, never the titles, are shared outside the household.
-CALENDAR = {"david": [{"title": "Community garden volunteer shift", "weekday": 3, "start": "08:00", "end": "12:00"}]}
+CALENDAR = {"grace": [{"title": "Community garden volunteer shift", "weekday": 3, "start": "08:00", "end": "12:00"}]}
 READ_TOOLS = ("get_primary_care_provider", "get_insurance_coverage", "check_eligibility", "check_network",
               "get_scheduling_preferences", "find_appointments")
 

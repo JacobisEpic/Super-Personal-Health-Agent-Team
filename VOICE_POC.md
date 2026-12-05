@@ -57,7 +57,7 @@ Exit codes for the smoke test: `0` confirmed or dry run, `1` cancelled or duplic
 
 ## Mock receptionist instructions
 
-You are the front desk for Dr. Morgan's (fictional) office. When STAR calls about David Miller:
+You are the front desk for Dr. Morgan's (fictional) office. When STAR calls about Grace Sebasten:
 
 1. Answer and ask how you can help. Ask for the patient's name.
 2. Offer one weekday morning slot inside the next two weeks, for example "Monday the 7th at 9:30 AM".
@@ -136,7 +136,7 @@ Voice is an optional transport for one explicitly approved appointment request (
 uv run --locked --env-file .env python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-As Maya on David's profile: advance to the morning review, find appointment times, choose one, review the request, then **Approve and call the office**. Answer the phone as the receptionist and confirm the approved time. STAR records the appointment a few seconds after the call's analysis is ready. Each task can be called once; reset the demo to call again.
+As Emily on Grace's profile: advance to the morning review, find appointment times, choose one, review the request, then **Approve and call the office**. Answer the phone as the receptionist and confirm the approved time. STAR records the appointment a few seconds after the call's analysis is ready. Each task can be called once; reset the demo to call again.
 
 ## Troubleshooting
 

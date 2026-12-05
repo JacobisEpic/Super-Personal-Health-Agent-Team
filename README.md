@@ -20,7 +20,7 @@ Use one server process and the same working directory across restarts.
 
 ## Three-minute demo
 
-Primary demo: act as Maya, select David and follow [DEMO.md](DEMO.md). Asthma fallback: act as and select Sarah, choose **Use demo message**, then **Send**.
+Primary demo: act as Emily, select Grace and follow [DEMO.md](DEMO.md). Asthma fallback: act as and select Sarah, choose **Use demo message**, then **Send**.
 Reload to see the stored report, follow **Presenter tools**, and select **Advance to next morning**.
 Inspect the insight's source records, approve the simulated request, and simulate provider confirmation.
 Switch **Demo identity** to Daniel to inspect a separate profile; Sarah's account cannot open Daniel's record.
@@ -98,7 +98,7 @@ Live reasoning quality and clinical suitability require independent evaluation.
 
 ## STAR household release
 
-- Households: Patel (Maya account owner; David care recipient; Leo child) and Morgan (Sarah, Daniel, Emma, Ruth).
+- Households: Sebasten (Emily account owner; Grace care recipient; Leo child) and Morgan (Sarah, Daniel, Emma, Ruth).
 - Every request needs a synthetic `X-Acting-User`; missing or unknown identity is rejected (`HOUSEHOLD_AUTH=required`).
 - Synthetic upstream sync, proactive conversation messages, scheduling preferences and approval-gated appointment
   coordination with simulated PCP, insurance, eligibility, network, slots and confirmation. See [API.md](API.md).

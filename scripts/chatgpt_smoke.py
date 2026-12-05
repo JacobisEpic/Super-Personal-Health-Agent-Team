@@ -42,7 +42,7 @@ def main():
                             + (f" ({model.last_error})" if model.last_error else "")))
 
     with TemporaryDirectory() as tmp, TestClient(create_app(Path(tmp) / "smoke.db", model, demo=True)) as c:
-        sarah, maya = {"X-Acting-User": "sarah"}, {"X-Acting-User": "maya"}
+        sarah, emily = {"X-Acting-User": "sarah"}, {"X-Acting-User": "emily"}
         base = "/v1/profiles/sarah"
 
         def chat(text, cid, headers=sarah, pid="sarah"):
@@ -83,8 +83,8 @@ def main():
             return r["reply"][:80]
 
         def isolation():
-            assert c.get("/v1/profiles/sarah/tasks", headers=maya).status_code == 403
-            leaked = [n for n in ("Maya Patel", "David Miller", "Leo Patel") if any(n in s for s in model.sent)]
+            assert c.get("/v1/profiles/sarah/tasks", headers=emily).status_code == 403
+            leaked = [n for n in ("Emily Sebasten", "Grace Sebasten", "Leo Sebasten") if any(n in s for s in model.sent)]
             assert not leaked, f"other household data sent to the model: {leaked}"
             return f"{len(model.sent)} model requests contained only Morgan-household context"
 
