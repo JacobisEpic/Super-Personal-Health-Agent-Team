@@ -57,11 +57,11 @@ Exit codes for the smoke test: `0` confirmed or dry run, `1` cancelled or duplic
 
 ## Mock receptionist instructions
 
-You are the front desk for Dr. Morgan's (fictional) office. When STAR calls about Raj Patel:
+You are the front desk for Dr. Morgan's (fictional) office. When STAR calls about Grace Sebasten:
 
 1. Answer and ask how you can help. Ask for the patient's name.
 2. Offer one weekday morning slot inside the next two weeks, for example "Monday the 7th at 9:30 AM".
-3. When STAR accepts, confirm explicitly: "You're confirmed for Monday, December 7th at 9:30 AM with Dr. Morgan. Your confirmation number is M-1-2-3."
+3. When STAR accepts, confirm explicitly: "You're confirmed for Monday, December 7th at 9:30 AM with Dr. Morgan." No confirmation number is needed.
 4. Let STAR end the call.
 
 Negative runs worth trying: offer only a Saturday or afternoon slot; offer a slot but say "I'll call you back to confirm"; decline to book; let it ring to voicemail. Each must produce a non-confirmed result.
@@ -105,6 +105,30 @@ Voice is an optional transport for one explicitly approved appointment request (
 
 `app/static/app.js` has a minimal implementation of this contract; the existing 2.5 s refresh picks up every change.
 
+### Live agent compatibility (verified against the configured STAR agent)
+
+- The agent's prompt reads `{{scheduling_preferences}}`; the adapter sends it alongside `preferred_window` (the approved time, with its year).
+- The agent collects `scheduling_status` (`scheduled`, `no_availability`, `need_to_call_back`, `referred_to_portal`, `failed`), `confirmed_date`, `confirmed_time`, `confirmed_provider` and `clinic_notes`. `collected()` maps these onto the adapter's fields; only `scheduled` counts as confirmed.
+- The agent published on 2026-12-05 collects both sets (12 fields). When the adapter's own names are present they are used and the `confirmed_*` set is ignored.
+- `confirmed_time` may be 12-hour ("9:00 AM"). A timezone is rarely spoken, so `appointment_timezone` comes back null (or is not collected): the request's zone then applies. A stated zone must be valid and match.
+- `analysis.call_successful` follows the agent's evaluation criteria in ElevenLabs. `failure` blocks a confirmation (`analysis_marked_call_failed`), so a criterion the agent's prompt cannot satisfy makes every call unconfirmed. If no year was spoken on the call and the collected date is outside the authorized range, it is read as the next occurrence of that month and day.
+
+### Real calendar
+
+`DEMO_CALENDAR=real` (the default when live calls are enabled) moves the whole fictional timeline by whole weeks, keeping weekdays and New York wall-clock times, so the review morning is the next Tuesday on or after today and every offered appointment is a real upcoming date. The offset is stored in the `calendar` table when the demo data is seeded or reset; an existing database keeps its timeline until it is reset. `fixed` keeps April 2026.
+
+### States and evidence
+
+| `task.stage` | Shown as |
+|---|---|
+| `ready_for_approval` | Ready for your approval (a prepared request, or a different time the office offered) |
+| `calling` | Calling the clinic (`task.voice.phase` is `initiated` or `in-progress`) |
+| `waiting` | Waiting for confirmation (call ended, result pending; also the simulated desk) |
+| `confirmed` | Appointment confirmed |
+| `unable_to_confirm` | Unable to confirm appointment (nothing saved) |
+
+`GET /v1/profiles/{pid}/tasks/{tid}/voice` returns the stored call: request sent, outcome with transcript and collected data, reasons, and timings (`call_duration_secs`, `post_call_processing_secs`, `total_secs`). The conversation shows it under **Call details**; Presenter tools has the same button.
+
 ### Browser demonstration
 
 ```sh
@@ -112,7 +136,7 @@ Voice is an optional transport for one explicitly approved appointment request (
 uv run --locked --env-file .env python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-As Maya on Raj's profile: advance to the morning review, find appointment times, choose one, review the request, then **Approve and call the office**. Answer the phone as the receptionist and confirm the approved time. STAR records the appointment a few seconds after the call's analysis is ready. Each task can be called once; reset the demo to call again.
+As Emily on Grace's profile: advance to the morning review, find appointment times, choose one, review the request, then **Approve and call the office**. Answer the phone as the receptionist and confirm the approved time. STAR records the appointment a few seconds after the call's analysis is ready. Each task can be called once; reset the demo to call again.
 
 ## Troubleshooting
 

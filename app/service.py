@@ -9,16 +9,16 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from .access import MEMBERS, mentioned_members, relationship
+from .access import ACT, MEMBERS, mentioned_members, permissions, relationship
 from .context import is_negated, retrieve
 from .domain import ChatOutput, ReviewOutput
-from .coordination import coordinate, label, seed_directory
+from .coordination import coordinate, label, prepare_request, seed_directory
 from .fixtures import fixture, morning_environment, seed, upstream_due
 from .model import ModelFailure, correction
-from .store import (MORNING, PROFILES, add_memory, connect, encode, initialize, insert_event, now,
-                    one, plan_id, profile, scoped, uid, utc, utcnow)
-from .voice_transport import decide
-from .workflow import EvidenceError, act, apply_confirmation, propose, task_detail
+from .store import (MORNING, PROFILES, add_memory, calendar_offset, connect, encode, initialize, insert_event, now,
+                    one, plan_id, profile, scoped, shift, uid, utc, utcnow)
+from .voice_transport import call_request, decide, evidence as voice_evidence
+from .workflow import CAREGIVER_SOURCE, VOICE_SOURCE, EvidenceError, act, apply_confirmation, propose, task_detail, validate_candidate
 
 URGENT = re.compile(r"\b(can(?:not|'t|’t) breathe|struggling to breathe|gasping for (?:air|breath)|"
                     r"severe (?:difficulty breathing|trouble breathing|shortness of breath|chest pain)|can barely breathe)\b", re.I)
@@ -29,19 +29,22 @@ SAFETY_REPLY = "If you are having severe trouble breathing or another medical em
 
 
 class Service:
-    def __init__(self, path, model, demo=True, voice=None):
-        self.path, self.model, self.demo, self.voice = path, model, demo, voice
+    def __init__(self, path, model, demo=True, voice=None, calendar="fixed"):
+        self.path, self.model, self.demo, self.voice, self.calendar = path, model, demo, voice, calendar
         self.locks = {pid: RLock() for pid in PROFILES}
         initialize(path)
         with connect(path) as db:
             state = one(db, "SELECT * FROM settings")
             if not state:
-                seed(db, demo=demo)
+                seed(db, demo=demo, calendar=calendar)
             elif (state["mode"] == "demo") != demo:
                 raise RuntimeError("Demo and wall-clock modes require separate databases")
             else:
                 existing = {r["id"] for r in db.execute("SELECT id FROM profiles")}
-                if missing := [pid for pid in PROFILES if pid not in existing]:
+                if demo and existing - set(PROFILES):
+                    # A demo store from an earlier fictional cast: its records share ids with the current one, so start over.
+                    seed(db, state["variant"], demo, calendar=calendar)
+                elif missing := [pid for pid in PROFILES if pid not in existing]:
                     seed(db, state["variant"], demo, only=missing)  # A store created before these members existed.
                 if not one(db, "SELECT id FROM providers"):
                     seed_directory(db)
@@ -63,11 +66,13 @@ class Service:
         with self.household(), connect(self.path) as db:
             if not self.demo or db.execute("PRAGMA application_id").fetchone()[0] != 1129270868:
                 raise HTTPException(409, "Reset requires an owned synthetic demo database")
-            seed(db, variant)
+            seed(db, variant, calendar=self.calendar)
             return {"status": "reset", "profile_ids": list(PROFILES), "clock": now(db), "variant": variant}
 
     def ingest(self, event):
         pid = event.profile_id
+        if event.source_name == VOICE_SOURCE or event.source_name.startswith(CAREGIVER_SOURCE):
+            raise HTTPException(422, "Phone confirmations and caregiver conversations are recorded only by STAR itself")
         with self.lock(pid), connect(self.path) as db:
             source, created = insert_event(db, event)
             if created:
@@ -89,7 +94,7 @@ class Service:
         actor = actor or pid
         with self.lock(pid):
             with connect(self.path) as db:
-                profile(db, pid)
+                person = profile(db, pid)
                 msg = one(db, "SELECT * FROM messages WHERE profile_id=? AND client_id=? AND role='user'", (pid, body.client_message_id))
                 if msg:
                     if msg["content"] != body.message:
@@ -104,9 +109,11 @@ class Service:
                     name = "Patient conversation" if actor == pid else f"Caregiver conversation ({MEMBERS[actor]['display_name']})"
                     event = fixture(pid, uid("chat"), "patient", name, "patient_observation", now(db), body.message)
                     source, _ = insert_event(db, event)
+                    # Only a successfully extracted fact should wake the review worker for a chat turn.
+                    db.execute("UPDATE profiles SET dirty=? WHERE id=?", (person["dirty"], pid))
                     db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,NULL)", (source["id"], pid, "user",
                                body.message, now(db), source["id"], body.client_message_id, "pending"))
-                context = retrieve(db, pid)
+                context = retrieve(db, pid, actor=actor, message=body.message)
             try:
                 with connect(self.path) as db:
                     mids, evidence, found = [], [], None
@@ -144,18 +151,38 @@ class Service:
                                 fact.canonical_key in active_patient_keys or is_negated(fact.source_excerpt)
                             ):
                                 raise EvidenceError("unmatched_correction")
+                            value = {"frequency": fact.frequency, "time_window": fact.time_window}
+                            if actor != pid:
+                                value["reported_by"] = actor
                             mids.append(add_memory(db, pid, source, fact.kind, fact.category, fact.canonical_key,
-                                        fact.source_excerpt, {"frequency": fact.frequency,"time_window": fact.time_window}, fact.correction_of))
+                                                   fact.source_excerpt, value, fact.correction_of))
                         reply = self.render_reply(output, context, mids)
                         status = "processed"
-                        task = next((t for t in context["tasks"] if t["state"] == "PROPOSED"), None)
-                        if output.reply == "coordinate" and output.tools and task:
-                            found = coordinate(db, pid, task["id"], actor)
-                            reply, status = self.render_options(found), "coordinated"
+                        if output.reply == "coordinate":
+                            proposed = [t for t in context["tasks"] if t["state"] == "PROPOSED" and t["evidence_current"]
+                                        and (not output.task_id or t["id"] == output.task_id)]
+                            if len(proposed) == 1:
+                                task = proposed[0]
+                                found = coordinate(db, pid, task["id"], actor)
+                                reply, status = self.render_options(found), "coordinated"
+                                limits = found.get("constraints")
+                                if (output.prepare_followup and limits and ACT in permissions(actor, pid)
+                                        and limits["earliest_date"] <= limits["latest_date"]
+                                        and found["status"] != "provider_unavailable"):
+                                    if task["request_status"] != "prepared":
+                                        prepare_request(db, pid, task["id"], actor, None)
+                                    found["prepared"] = True
+                                    reply = (f"I’ve prepared the follow-up request for {found['provider']['name']}. "
+                                             "Review the scheduling details and approve the call when you’re ready.")
+                            elif proposed:
+                                reply = "Which follow-up would you like help arranging?"
+                            else:
+                                reply = "I couldn’t find a current follow-up to arrange in this care plan."
                     if mids:
                         db.execute("UPDATE profiles SET dirty=1 WHERE id=?", (pid,))
                     result = {"message_id": source["id"], "reply": reply, "evidence_ids": evidence,
                               "extracted_memory_ids": mids, "extraction_status": status, "acting_user": actor,
+                              "model_mode": self.model.mode if status != "safety_routed" else None,
                               **({"coordination": found} if found else {})}
                     db.execute("UPDATE messages SET result=?,processing_status=? WHERE profile_id=? AND id=?",
                                (encode(result), status, pid, source["id"]))
@@ -202,6 +229,9 @@ class Service:
 
     @staticmethod
     def render_reply(output, context, mids):
+        if output.response_text and ((output.reply == "recall" and output.quotations) or
+                (output.reply == "recorded" and mids) or output.reply in {"acknowledge", "unknown"}):
+            return output.response_text
         if output.reply == "recall" and output.reply_evidence_ids:
             excerpts = [(q.source_id, q.excerpt) for q in output.quotations] or [
                 (i, context["sources"][i]["text"]) for i in output.reply_evidence_ids]
@@ -236,9 +266,11 @@ class Service:
 
             try:
                 output = ReviewOutput.model_validate(self.model.review(context))
+                verified = [(candidate, *validate_candidate(candidate, context, getattr(self.model, "supports_followup", None)))
+                            for candidate in output.candidates]
                 with connect(self.path) as db:
-                    for candidate in output.candidates:
-                        changed = propose(db, pid, rid, candidate, context)
+                    for candidate, plan, evidence in verified:
+                        changed = propose(db, pid, rid, candidate, plan, evidence)
                         if changed:
                             ids.append(changed[0])
                             tids.append(changed[1])
@@ -257,8 +289,8 @@ class Service:
     def sync(self, review=False):
         """Pull due records from the synthetic upstream feed. Replays are no-ops, so this is safe to repeat."""
         with connect(self.path) as db:
-            clock = now(db)
-        created = [(e.profile_id, r["event_id"]) for e in upstream_due(clock) if (r := self.ingest(e))["created"]]
+            clock, days = now(db), calendar_offset(db)
+        created = [(e.profile_id, r["event_id"]) for e in upstream_due(clock, days) if (r := self.ingest(e))["created"]]
         runs = [self.review(pid, "event", "sync") for pid in dict.fromkeys(p for p, _ in created)] if review else []
         return {"clock": clock, "created": [{"profile_id": p, "event_id": i} for p, i in created], "runs": runs}
 
@@ -276,8 +308,14 @@ class Service:
                     person = profile(db, pid)
                     current = now(db)
                     due = current >= person["next_review"]
-                    if not due and (self.demo or not person["dirty"]):
-                        continue
+                    if not due:
+                        if not person["dirty"]:
+                            continue
+                        if self.demo and not one(db, """SELECT 1 AS ready FROM memory m JOIN plans p
+                                ON p.profile_id=m.profile_id WHERE m.profile_id=? AND m.category='observation'
+                                AND m.source_type='patient' AND m.status='active' AND m.observed_at<=?
+                                AND p.resolution_event_id IS NULL LIMIT 1""", (pid, current)):
+                            continue
                 result = self.review(pid, "scheduled" if due else "event", initiator)
                 if result["status"] != "failed":
                     with connect(self.path) as db:
@@ -294,9 +332,10 @@ class Service:
         with self.household():
             with connect(self.path) as db:
                 state = one(db, "SELECT * FROM settings")
-                when = max(MORNING, state["clock"])
+                morning = shift(MORNING, calendar_offset(db))
+                when = max(morning, state["clock"])
                 db.execute("UPDATE settings SET clock=?", (when,))
-                injected = morning_environment(db, MORNING) if state["variant"] != "no_pollen" else []
+                injected = morning_environment(db, morning) if state["variant"] != "no_pollen" else []
             return {"clock": when, "injected_event_ids": injected, "runs": self.tick("demo_clock")}
 
     def transition(self, pid, tid, action, client_id, expected_revision=None, actor=None, transport="simulated"):
@@ -308,6 +347,11 @@ class Service:
     def voice_decision(self, pid, tid, actor, client_id, proposed_at=None):
         with self.household(), connect(self.path) as db:
             return decide(db, pid, tid, actor, client_id, proposed_at)
+
+    def voice_evidence(self, pid, tid):
+        with connect(self.path) as db:
+            scoped(db, "tasks", pid, tid)
+            return voice_evidence(db, pid, tid)
 
     def confirm(self, body):
         pid, tid = body.profile_id, body.task_id
@@ -327,6 +371,18 @@ class Service:
             display_time = f"{appointment_dt.strftime('%B')} {appointment_dt.day} at {appointment_dt.strftime('%I:%M %p %Z').lstrip('0')}"
             text = f"Simulated appointment confirmed for {display_time}."
             request = one(db, "SELECT * FROM requests WHERE profile_id=? AND task_id=? AND status='submitted'", (pid, tid))
+            if request and not request["starts_at"]:
+                # Constraints were approved: the simulated desk books its first opening inside them.
+                limits = call_request(db, pid, request)
+                slot = next((s for s in db.execute("SELECT id,starts_at FROM slots WHERE provider_id=? AND status='open' ORDER BY starts_at",
+                                                   (request["provider_id"],))
+                             if datetime.fromisoformat(s["starts_at"]) > datetime.fromisoformat(when)
+                             and not limits.violations(datetime.fromisoformat(s["starts_at"]))), None)
+                if not slot:
+                    raise HTTPException(409, "The simulated desk has no opening inside the approved constraints.")
+                db.execute("UPDATE requests SET slot_id=?,starts_at=?,shared=? WHERE task_id=?", (
+                    slot["id"], slot["starts_at"], encode({**request["shared"], "appointment": label(slot["starts_at"])}), tid))
+                request = one(db, "SELECT * FROM requests WHERE profile_id=? AND task_id=?", (pid, tid))
             if request:
                 appointment = request["starts_at"]
                 text = f'Simulated confirmation: {request["shared"]["provider"]} confirmed {request["shared"]["patient"]} for {label(appointment)}.'

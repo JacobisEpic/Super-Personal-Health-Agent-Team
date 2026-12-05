@@ -5,7 +5,7 @@ confirmation goes through the same `provider_confirmation` path as the simulated
 on its own unless it confirmed exactly the approved time; a different time waits for renewed approval.
 """
 import logging
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -13,9 +13,9 @@ from fastapi import HTTPException
 
 from .coordination import PROVIDERS, label
 from .fixtures import fixture
-from .store import connect, encode, now, one, profile, rows, uid, utcnow
-from .voice import (AppointmentRequest, CallLedger, CallStarted, VoiceAmbiguous, VoiceClient, VoiceConfig, VoiceDuplicate,
-                    VoiceError, analysis_ready, evaluate, mask, place_call)
+from .store import calendar_offset, connect, encode, now, one, profile, rows, scoped, uid, utcnow
+from .voice import (CONSTRAINT_REASONS, AppointmentRequest, CallLedger, CallStarted, VoiceAmbiguous, VoiceClient, VoiceConfig,
+                    VoiceDuplicate, VoiceError, analysis_ready, evaluate, mask, place_call)
 from .store import insert_event
 from .workflow import VOICE_SOURCE, apply_confirmation, status_message, task_detail
 
@@ -39,14 +39,7 @@ class VoiceTransport:
         return True
 
     def call_request(self, db, pid, request):
-        """Only what the approved, consented `shared` request already contains is spoken on the call."""
-        shared, zone = request["shared"], profile(db, pid)["timezone"]
-        today = datetime.fromisoformat(now(db)).astimezone(ZoneInfo(zone)).date()
-        return AppointmentRequest(
-            patient_name=shared["patient"][:80], provider_name=PROVIDERS[request["provider_id"]]["name"],
-            appointment_reason=shared["reason"][:200], preferred_window=shared["appointment"],
-            caregiver_name=shared["requested_by"][:80], timezone=zone, current_date=today, earliest_date=today,
-            latest_date=today + timedelta(days=365), weekdays_only=False, earliest_time=time(0), latest_time=time(23, 59))
+        return call_request(db, pid, request)
 
     def dial(self, db, pid, tid, actor, request):
         """Place the one call for this task. A failure proven to place no call fails the approval; an ambiguous one
@@ -68,7 +61,7 @@ class VoiceTransport:
             raise HTTPException(502, f"The phone call could not be started ({exc.code}: {str(exc)[:200]}). Nothing was "
                                      "submitted. Try again, or approve the simulated request instead.") from exc
         when = utcnow()
-        db.execute("INSERT INTO voice_calls VALUES (?,?,?,?,?,?,?,NULL,?,NULL,?,?)",
+        db.execute("INSERT INTO voice_calls VALUES (?,?,?,?,?,?,?,NULL,?,NULL,?,?,'initiated')",
                    (tid, pid, state, conversation_id, call_sid, call_request.model_dump_json(), request["starts_at"],
                     encode(reasons), when, when))
         message = (f"I'm calling the office now at {mask(self.config.to_number)} to request {request['shared']['appointment']}. "
@@ -85,6 +78,10 @@ class VoiceTransport:
             outcome, reasons = None, None
             try:
                 conversation = self.client.get_conversation(call["conversation_id"])
+                phase = str(conversation.get("status"))[:40]
+                if phase != call["phase"]:
+                    with connect(service.path) as db:
+                        db.execute("UPDATE voice_calls SET phase=? WHERE task_id=? AND state='pending'", (phase, call["task_id"]))
                 if conversation.get("status") == "failed" or (conversation.get("status") == "done" and analysis_ready(conversation)):
                     outcome = evaluate(conversation, AppointmentRequest.model_validate(call["call_request"]),
                                        CallStarted(conversation_id=call["conversation_id"], call_sid=call["call_sid"]),
@@ -98,6 +95,63 @@ class VoiceTransport:
                 reasons = ["poll_timeout"]
             with service.household(), connect(service.path) as db:
                 settle(db, call["profile_id"], call["task_id"], outcome, reasons)
+
+
+def evidence(db, pid, tid):
+    """What the call actually returned, for progressive disclosure: transcript, collected data, validation, timings."""
+    call = one(db, "SELECT * FROM voice_calls WHERE profile_id=? AND task_id=?", (pid, tid))
+    if not call:
+        raise HTTPException(404, "No phone call was placed for this request")
+    outcome = call["outcome"] or {}
+    timings = {"approved_and_dialed_at": call["started_at"], "result_recorded_at": call["updated_at"] if call["state"] != "pending" else None,
+               "call_duration_secs": outcome.get("call_duration_secs"), "total_secs": None, "post_call_processing_secs": None}
+    if call["state"] != "pending":
+        done = datetime.fromisoformat(call["updated_at"])
+        timings["total_secs"] = round((done - datetime.fromisoformat(call["started_at"])).total_seconds(), 1)
+        if outcome.get("call_started_unix") and outcome.get("call_duration_secs") is not None:
+            timings["post_call_processing_secs"] = round(done.timestamp() - outcome["call_started_unix"] - outcome["call_duration_secs"], 1)
+    return {**{k: call[k] for k in ("state", "phase", "conversation_id", "call_sid", "approved_at", "proposed_at", "reasons")},
+            "request": call["call_request"], "outcome": outcome, "timings": timings}
+
+
+def call_request(db, pid, request):
+    """What the call may say and what it may book. Only the approved, consented `shared` request is used: the reason,
+    the remembered preferences, and either the one approved time or the approved constraints with the busy times."""
+    shared, zone = request["shared"], ZoneInfo(profile(db, pid)["timezone"])
+    today = datetime.fromisoformat(now(db)).astimezone(zone).date()
+    if calendar_offset(db):
+        # The fictional timeline is on the real calendar, so the receptionist hears today's real date.
+        today = min(today, datetime.now(zone).date())
+    common = dict(patient_name=shared["patient"][:80], provider_name=PROVIDERS[request["provider_id"]]["name"],
+                  appointment_reason=shared["reason"][:200], caregiver_name=shared["requested_by"][:80], timezone=zone.key,
+                  current_date=today, remembered_preferences="; ".join(shared.get("preferences") or [])[:400] or "None on file")
+    limits = shared.get("constraints")
+    if limits and not request["starts_at"]:
+        busy = limits["busy"]
+        first, last = date.fromisoformat(limits["earliest_date"]), date.fromisoformat(limits["latest_date"])
+        ruled_out = {datetime.fromisoformat(b["starts_at"]).astimezone(zone).date() for b in busy}
+        # The call opens by asking for one concrete day; the full limits travel in `scheduling_constraints`.
+        opening = next((d for d in (first + timedelta(days=i) for i in range((last - first).days + 1))
+                        if d not in ruled_out and not (limits["weekdays_only"] and d.weekday() >= 5)), None)
+        first_time = time.fromisoformat(limits["earliest_time"])
+        suggest = (f" If you need to propose a time, propose {opening:%A}, {opening:%B} {opening.day} at "
+                   f"{max(first_time, time(9)):%I:%M %p}.".replace(" 0", " ")) if opening else ""
+        return AppointmentRequest(
+            **common, preferred_window="a morning appointment in the coming week",
+            earliest_date=date.fromisoformat(limits["earliest_date"]), latest_date=date.fromisoformat(limits["latest_date"]),
+            weekdays_only=limits["weekdays_only"], earliest_time=time.fromisoformat(limits["earliest_time"]),
+            latest_time=time.fromisoformat(limits["latest_time"]),
+            busy=tuple((datetime.fromisoformat(b["starts_at"]), datetime.fromisoformat(b["ends_at"])) for b in busy),
+            calendar_conflicts="; ".join(b["label"] for b in busy)[:600] or "None on file",
+            scheduling_constraints=(f"Only {limits['label']}. Any other time needs the family's approval before it is booked."
+                                    + suggest)[:400])
+    at = datetime.fromisoformat(request["starts_at"]).astimezone(zone)
+    exact = f"{at:%A}, {at:%B} {at.day}, {at.year} at {at:%I:%M %p}".replace(" 0", " ")
+    return AppointmentRequest(
+        **common, preferred_window=exact, follow_up_deadline=date.fromisoformat(scoped(db, "tasks", pid, request["task_id"])["due_date"]),
+        earliest_date=today, latest_date=today + timedelta(days=365), weekdays_only=False,
+        earliest_time=time(0), latest_time=time(23, 59),
+        scheduling_constraints=f"Only {exact}. Any other time needs the family's approval before it is booked.")
 
 
 def set_state(db, tid, state, reasons=(), proposed_at=None, outcome=None):
@@ -121,15 +175,26 @@ def settle(db, pid, tid, outcome, reasons=None):
         return set_state(db, tid, "superseded", ["task_no_longer_requested"])
     if outcome is None:
         return follow_up(db, pid, tid, reasons, text="I could not retrieve the result of the call")
-    summary = outcome.model_dump(mode="json", exclude={"transcript", "data_collection"})
-    if outcome.status != "confirmed":
+    summary = outcome.model_dump(mode="json")
+    proposed, constraints = outcome.offered_at, not call["approved_at"]
+    # Approved constraints: an explicitly confirmed time that only breaks them is not saved; it waits for renewed approval.
+    outside = constraints and proposed and outcome.reasons and set(outcome.reasons) <= CONSTRAINT_REASONS
+    if outcome.status != "confirmed" and not outside:
         return follow_up(db, pid, tid, outcome.reasons or [outcome.status], summary)
-    proposed = outcome.appointment_at
-    if proposed == datetime.fromisoformat(call["approved_at"]):
+    if not constraints and proposed == datetime.fromisoformat(call["approved_at"]):
         return confirm(db, pid, task, call, call["approved_at"], summary)
-    set_state(db, tid, "needs_approval", ["time_differs_from_approved_request"], proposed.isoformat(), summary)
-    status_message(db, pid, tid, "VOICE_CHANGED", f"The office offered {label(proposed.isoformat())} instead of the approved "
-                   f"{label(call['approved_at'])}. I have not saved it. Approve the new time or decline it.")
+    if proposed <= datetime.fromisoformat(now(db)) + timedelta(minutes=1):
+        return follow_up(db, pid, tid, ["offered_time_is_before_the_review_clock"], summary,
+                         f"The office offered {label(proposed.isoformat())}, which cannot be recorded")
+    if constraints and not outside:
+        return confirm(db, pid, task, call, proposed.isoformat(), summary)
+    reasons = outcome.reasons if outside else ["time_differs_from_approved_request"]
+    set_state(db, tid, "needs_approval", reasons, proposed.isoformat(), summary)
+    status_message(db, pid, tid, "VOICE_CHANGED", (
+        f"The office confirmed {label(proposed.isoformat())}, which is outside what you approved "
+        f"({', '.join(r.replace('_', ' ') for r in reasons)})." if constraints else
+        f"The office offered {label(proposed.isoformat())} instead of the approved {label(call['approved_at'])}.")
+        + " I have not saved it. Approve the new time or decline it.")
 
 
 def confirm(db, pid, task, call, appointment_at, summary):
@@ -145,6 +210,9 @@ def confirm(db, pid, task, call, appointment_at, summary):
     try:
         if when > now(db):
             db.execute("UPDATE settings SET clock=?", (when,))
+        if not request["starts_at"]:  # Constraints were approved: the booked time is now the request's time.
+            db.execute("UPDATE requests SET starts_at=?,shared=?,updated_at=? WHERE task_id=?", (
+                appointment_at, encode({**request["shared"], "appointment": label(appointment_at)}), now(db), task["id"]))
         event = fixture(pid, f'voice-{call["conversation_id"]}', "mock_provider", VOICE_SOURCE, "provider_confirmation",
                         when, text, task_id=task["id"], plan_item_id=task["plan_item_id"], appointment_at=appointment_at)
         source, _ = insert_event(db, event)

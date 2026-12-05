@@ -25,7 +25,7 @@ Limit = Annotated[int, Query(ge=1, le=100)]
 Actor = Annotated[str | None, Depends(acting_user)]
 
 
-def create_app(path=None, provider=None, demo=None, interval=None, auth=None, voice=None):
+def create_app(path=None, provider=None, demo=None, interval=None, auth=None, voice=None, calendar=None):
     # required: every patient route needs X-Acting-User (fail closed). legacy: no header acts as the URL patient.
     auth = auth or os.getenv("HOUSEHOLD_AUTH") or "required"
     if auth not in {"required", "legacy"}:
@@ -40,12 +40,18 @@ def create_app(path=None, provider=None, demo=None, interval=None, auth=None, vo
     if not 0.05 <= interval <= 3600:
         raise ValueError("Worker interval must be between 0.05 and 3600 seconds")
     worker_error = None
+    # real: the fictional timeline is moved by whole weeks onto today's calendar, so a live phone call discusses real
+    # upcoming dates. Applied when the demo data is seeded or reset. Defaults to real only when live calls are enabled.
+    calendar = calendar or os.getenv("DEMO_CALENDAR") or ("fixed" if voice else None)
     voice = voice or VoiceTransport(ledger_path=Path(path).parent / "voice_calls.json")
+    calendar = calendar or ("real" if voice.available else "fixed")
+    if calendar not in {"fixed", "real"}:
+        raise ValueError("DEMO_CALENDAR must be fixed or real")
 
     @asynccontextmanager
     async def lifespan(app):
         nonlocal worker_error
-        service = app.state.service = Service(path, model, demo, voice)
+        service = app.state.service = Service(path, model, demo, voice, calendar)
         stopping = StopEvent()
 
         def work():
@@ -214,6 +220,12 @@ def create_app(path=None, provider=None, demo=None, interval=None, auth=None, vo
         actor = who(actor, pid, ACT)
         return app.state.service.voice_decision(pid, tid, actor, body.client_action_id)
 
+    @app.get("/v1/profiles/{pid}/tasks/{tid}/voice")
+    def voice_call(pid: str, actor: Actor, tid: str):
+        """The actual call behind a request: transcript, collected data, validation result and timings."""
+        who(actor, pid)
+        return app.state.service.voice_evidence(pid, tid)
+
     @app.post("/v1/profiles/{pid}/tasks/{tid}/dismiss")
     def dismiss(pid: str, actor: Actor, tid: str, body: Action):
         actor = who(actor, pid, ACT)
@@ -228,7 +240,8 @@ def create_app(path=None, provider=None, demo=None, interval=None, auth=None, vo
 
     @app.post("/v1/profiles/{pid}/tasks/{tid}/request")
     def prepare(pid: str, actor: Actor, tid: str, body: SlotChoice):
-        """Prepare the exact request for review. Requires permission to act; approval is a separate step."""
+        """Prepare the request for review: one exact time, or the scheduling constraints. Requires permission to act;
+        approval is a separate step."""
         actor = who(actor, pid, ACT)
         with app.state.service.lock(pid), connect(path) as db:
             shared = prepare_request(db, pid, tid, actor, body.slot_id)
