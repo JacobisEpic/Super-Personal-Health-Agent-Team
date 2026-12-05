@@ -41,7 +41,7 @@ def collection(**values):
 GOOD = dict(appointment_confirmed=True, appointment_date="2026-12-07", appointment_time="09:30",
             appointment_timezone="America/New_York", provider_name="Dr. Morgan", confirmation_reference="MOR-123",
             failure_reason=None)
-TRANSCRIPT = [{"role": "agent", "time_in_call_secs": 0, "message": "Hi, I'm STAR calling for Raj Patel."},
+TRANSCRIPT = [{"role": "agent", "time_in_call_secs": 0, "message": "Hi, I'm STAR calling for David Miller."},
               {"role": "user", "time_in_call_secs": 4, "message": "I can offer Monday December 7th at 9:30."},
               {"role": "agent", "time_in_call_secs": 8, "message": "Monday at 9:30 works. Can you confirm that?"},
               {"role": "user", "time_in_call_secs": 12, "message": "Yes, he's confirmed for Monday at 9:30, reference MOR-123."}]
@@ -86,7 +86,7 @@ def test_dry_run_makes_no_request(monkeypatch, capsys):
     monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("prompted"))
     assert voice_smoke.main(["--dry-run"]) == 0
     out = capsys.readouterr().out
-    assert "+1••••••1234" in out and "+15550001234" not in out and "test-key" not in out and "Raj Patel" in out
+    assert "+1••••••1234" in out and "+15550001234" not in out and "test-key" not in out and "David Miller" in out
 
 
 def test_resume_uses_original_request_and_works_with_dialing_disabled(tmp_path, monkeypatch, capsys):
@@ -115,7 +115,7 @@ def test_outbound_request_construction():
     assert body["agent_id"] == "agent_star" and body["agent_phone_number_id"] == "phnum_1"
     assert body["to_number"] == "+15550001234"
     assert body["conversation_initiation_client_data"]["dynamic_variables"] == {
-        "patient_name": "Raj Patel", "provider_name": "Dr. Morgan", "appointment_reason": "Routine clinician-requested follow-up",
+        "patient_name": "David Miller", "provider_name": "Dr. Morgan", "appointment_reason": "Routine clinician-requested follow-up",
         "preferred_window": "Weekday mornings", "caregiver_name": "Maya Patel", "current_date": "December 5, 2026",
         "timezone": "America/New_York", "scheduling_preferences": "Weekday mornings"}
 
@@ -420,7 +420,7 @@ def test_published_agent_null_timezone_uses_the_request_zone_but_a_stated_zone_m
 
 def test_a_bare_yes_on_a_call_the_provider_marked_failed_is_not_a_confirmation():
     """The first live call: the receptionist said only "Yes." and hung up; ElevenLabs marked the call failed."""
-    turns = [{"role": "agent", "message": "Can I book Raj Patel for Monday, December 7, 2026 at 9:30 AM with Dr. Morgan?"},
+    turns = [{"role": "agent", "message": "Can I book David Miller for Monday, December 7, 2026 at 9:30 AM with Dr. Morgan?"},
              {"role": "user", "message": "Yes."}, {"role": "agent", "message": "Great, thank..."},
              {"role": "user", "message": "It's always."}]
     outcome = evaluate(conversation(transcript=turns, analysis={"call_successful": "failure",

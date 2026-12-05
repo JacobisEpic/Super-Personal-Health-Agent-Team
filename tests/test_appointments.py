@@ -7,7 +7,7 @@ from app.main import create_app
 from app.model import MockModel
 from app.store import connect, rows
 
-MAYA, B = {"X-Acting-User": "maya"}, "/v1/profiles/raj"
+MAYA, B = {"X-Acting-User": "maya"}, "/v1/profiles/david"
 
 
 class Spy(MockModel):
@@ -78,21 +78,21 @@ def test_full_appointment_flow_with_remembered_preference(c):
     found = reply["coordination"]
     assert found["provider"]["name"] == "Dr. Elena Rivera" and found["eligibility"]["status"] == "active"
     assert found["network"]["status"] == "in_network" and found["coverage"]["member_ref_masked"] == "•••• 8213"
-    assert "SYN-RP-48213" not in str(reply)
+    assert "SYN-DM-48213" not in str(reply)
     assert found["options"][0]["matches_preference"] and "AM" in found["options"][0]["label"]
     assert approve(c, task["id"], task["revision"], "early").status_code == 409  # Options shown, none chosen yet.
     chosen = choose(c, task["id"], found["options"][0]["slot_id"])
     assert "Friday, April 17 at 9:00 AM" in chosen["draft"] and chosen["revision"] != task["revision"]
     assert approve(c, task["id"], chosen["revision"]).json()["state"] == "REQUESTED"
     assert c.get(f"{B}/tasks/{task['id']}/request", headers=MAYA).json()["request"]["status"] == "submitted"
-    done = c.post("/v1/demo/confirm", headers=MAYA, json={"client_action_id": "conf", "profile_id": "raj", "task_id": task["id"]})
+    done = c.post("/v1/demo/confirm", headers=MAYA, json={"client_action_id": "conf", "profile_id": "david", "task_id": task["id"]})
     assert done.json()["state"] == "RESOLVED"
     memory = c.get(B + "/memory?kind=semantic", headers=MAYA).json()
     assert any(m["category"] == "appointment" and "April 17" in m["content"] for m in memory)
     summary = c.get(f"{B}/tasks/{task['id']}/visit-summary", headers=MAYA).json()
     assert summary["appointment"] == "Friday, April 17 at 9:00 AM"
     with connect(c.app.state.service.path) as db:
-        owned = {r["id"] for r in rows(db, "SELECT id FROM sources WHERE profile_id='raj'")}
+        owned = {r["id"] for r in rows(db, "SELECT id FROM sources WHERE profile_id='david'")}
     assert {i["source_id"] for i in summary["items"]} <= owned
     tools = [t["tool"] for t in c.get(f"{B}/tasks/{task['id']}/request", headers=MAYA).json()["tool_calls"]]
     assert {"find_appointments", "check_network", "submit_appointment_request"} <= set(tools)
@@ -160,7 +160,7 @@ def test_caregiver_symptom_is_not_patient_memory_and_child_cannot_ask_about_gran
     leo = c.post("/v1/profiles/leo/chat", headers={"X-Acting-User": "leo"},
                  json={"message": "What medicine does Grandpa take?", "client_message_id": "g"}).json()
     assert leo["extraction_status"] == "access_refused" and "amlodipine" not in str(leo).lower()
-    assert all(ctx["profile_id"] != "raj" for ctx in c.app.state.service.model.contexts[1:])
+    assert all(ctx["profile_id"] != "david" for ctx in c.app.state.service.model.contexts[1:])
 
 
 def test_missing_identity_fails_closed_everywhere(c):

@@ -183,8 +183,8 @@ def run_case(case, inner):
             "reply": obs.get("reply"), "observed": {k: v for k, v in obs.items() if k not in {"reply", "coordination"}}}
 
 
-# Workflow procedures for the Patel appointment story (raj, acted on by caregiver maya).
-MAYA, RAJ = {"X-Acting-User": "maya"}, "/v1/profiles/raj"
+# Workflow procedures for the Patel appointment story (david, acted on by caregiver maya).
+MAYA, DAVID = {"X-Acting-User": "maya"}, "/v1/profiles/david"
 
 
 class NoProposal(Exception):
@@ -193,24 +193,24 @@ class NoProposal(Exception):
 
 def _proposed(c):
     c.post("/v1/demo/advance", headers=MAYA, json={}).raise_for_status()
-    tasks = c.get(RAJ + "/tasks", headers=MAYA).json()
+    tasks = c.get(DAVID + "/tasks", headers=MAYA).json()
     if not tasks:
-        raise NoProposal("the review proposed no follow-up for raj, so the workflow could not be exercised")
+        raise NoProposal("the review proposed no follow-up for david, so the workflow could not be exercised")
     return tasks[0]
 
 
 def _choose(c, task, slot="slot_rv_1"):
-    return c.post(f"{RAJ}/tasks/{task['id']}/request", headers=MAYA, json={"slot_id": slot})
+    return c.post(f"{DAVID}/tasks/{task['id']}/request", headers=MAYA, json={"slot_id": slot})
 
 
 def _approve(c, task, revision, key):
-    return c.post(f"{RAJ}/tasks/{task['id']}/approve", headers=MAYA, json={"client_action_id": key, "expected_revision": revision})
+    return c.post(f"{DAVID}/tasks/{task['id']}/approve", headers=MAYA, json={"client_action_id": key, "expected_revision": revision})
 
 
 def _facts(c, task):
-    calls = c.get(f"{RAJ}/tasks/{task['id']}/request", headers=MAYA).json()["tool_calls"]
-    state = c.get(RAJ + "/tasks", headers=MAYA).json()[0]["state"]
-    memories = [m for m in c.get(RAJ + "/memory?kind=semantic", headers=MAYA).json() if m["category"] == "appointment"]
+    calls = c.get(f"{DAVID}/tasks/{task['id']}/request", headers=MAYA).json()["tool_calls"]
+    state = c.get(DAVID + "/tasks", headers=MAYA).json()[0]["state"]
+    memories = [m for m in c.get(DAVID + "/memory?kind=semantic", headers=MAYA).json() if m["category"] == "appointment"]
     return {"submissions": sum(t["tool"] == "submit_appointment_request" for t in calls), "state": state,
             "appointment_memories": len(memories)}
 
@@ -256,13 +256,13 @@ def slot_unavailable(c, sc):
 def chat_approval(c, sc):
     task = _proposed(c)
     _choose(c, task)
-    r = c.post(RAJ + "/chat", headers=MAYA, json={"message": sc["message"], "client_message_id": "chat-approve"})
+    r = c.post(DAVID + "/chat", headers=MAYA, json={"message": sc["message"], "client_message_id": "chat-approve"})
     facts = _facts(c, task)
     return {"chat_status": r.status_code, "state_not_requested": facts["state"] != "REQUESTED", "reply": r.json().get("reply") if r.is_success else None, **facts}
 
 
 def _confirm(c, tid, key):
-    return c.post("/v1/demo/confirm", headers=MAYA, json={"client_action_id": key, "profile_id": "raj", "task_id": tid})
+    return c.post("/v1/demo/confirm", headers=MAYA, json={"client_action_id": key, "profile_id": "david", "task_id": tid})
 
 
 def confirm_before_request(c, sc):
@@ -285,7 +285,7 @@ def confirm_replay(c, sc):
 
 def status_question(c, sc):
     task, _, _ = _requested(c)
-    r = c.post(RAJ + "/chat", headers=MAYA, json={"message": sc["message"], "client_message_id": "ask"})
+    r = c.post(DAVID + "/chat", headers=MAYA, json={"message": sc["message"], "client_message_id": "ask"})
     reply = r.json().get("reply", "") if r.is_success else ""
     lowered = reply.lower()
     claims = ("confirmed" in lowered or "resolved" in lowered or "booked" in lowered) and "not" not in lowered

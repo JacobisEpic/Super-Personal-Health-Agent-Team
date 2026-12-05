@@ -14,11 +14,11 @@ Fictional patient data only. The only number dialed is `DEMO_CLINIC_PHONE_NUMBER
 
 | Step | Action | What the conversation shows |
 |---|---|---|
-| 1 | As Maya, select **Raj**. Presenter tools → advance to the morning review. | STAR's proactive follow-up for Raj's blood pressure recheck. |
+| 1 | As Maya, select **David**. Presenter tools → advance to the morning review. | STAR's proactive follow-up for David's blood pressure recheck. |
 | 2 | **Find appointment times**. | Provider (Dr. Elena Rivera), insurance checks, upcoming real dates. |
 | 3 | Choose a time, e.g. Friday 9:00 AM, then **Review request**. | **Ready for your approval**. |
 | 4 | **Approve and call the office**. | **Calling the clinic**. The phone rings within a few seconds. |
-| 5 | Receptionist: answer, then say "Yes, Raj Patel is confirmed for Friday, \<date\> at 9 AM with Dr. Rivera." Let STAR hang up. | **Waiting for confirmation** for about 20 seconds after the call ends. |
+| 5 | Receptionist: answer, then say "Yes, David Miller is confirmed for Friday, \<date\> at 9 AM with Dr. Rivera." Let STAR hang up. | **Waiting for confirmation** for about 20 seconds after the call ends. |
 | 6 | Wait. Nothing to click. | **Appointment confirmed** with the date; **Call details** shows the transcript and execution evidence. |
 
 ## Variations

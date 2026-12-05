@@ -17,7 +17,7 @@ ROLES = {
 
 MEMBERS = {
     "maya": {"display_name": "Maya Patel", "role": "account_owner", "household_id": "patel"},
-    "raj": {"display_name": "Raj Patel", "role": "care_recipient", "household_id": "patel"},
+    "david": {"display_name": "David Miller", "role": "care_recipient", "household_id": "patel"},
     "leo": {"display_name": "Leo Patel", "role": "child_member", "household_id": "patel"},
     "sarah": {"display_name": "Sarah Morgan", "role": "account_owner", "household_id": "morgan"},
     "daniel": {"display_name": "Daniel Morgan", "role": "adult_member", "household_id": "morgan"},
@@ -29,7 +29,7 @@ VIEW, ACT = "view", "act"
 # (acting user, patient) -> (relationship, permissions). Self-access with both permissions is implicit.
 # Grants are explicit: account ownership never implies access to another adult's record, and view never implies act.
 GRANTS = {
-    ("maya", "raj"): ("authorized_caregiver", {VIEW, ACT}),
+    ("maya", "david"): ("authorized_caregiver", {VIEW, ACT}),
     ("maya", "leo"): ("parent_guardian", {VIEW, ACT}),
     ("sarah", "emma"): ("parent_guardian", {VIEW, ACT}),
     ("daniel", "emma"): ("parent_guardian", {VIEW, ACT}),
@@ -40,9 +40,9 @@ GRANTABLE_ROLES = {"account_owner", "adult_member"}
 
 # Words a member may use to refer to someone else, used only to refuse or redirect chat requests.
 ALIASES = {
-    "maya": {"dad": "raj", "father": "raj", "papa": "raj", "son": "leo"},
-    "raj": {"daughter": "maya", "grandson": "leo"},
-    "leo": {"mom": "maya", "mommy": "maya", "mother": "maya", "grandpa": "raj", "grandfather": "raj", "dada": "raj"},
+    "maya": {"dad": "david", "father": "david", "papa": "david", "son": "leo"},
+    "david": {"daughter": "maya", "grandson": "leo"},
+    "leo": {"mom": "maya", "mommy": "maya", "mother": "maya", "grandpa": "david", "grandfather": "david", "dada": "david"},
     "sarah": {"mom": "ruth", "mother": "ruth", "daughter": "emma", "husband": "daniel"},
     "daniel": {"wife": "sarah", "daughter": "emma", "mother-in-law": "ruth"},
     "emma": {"mom": "sarah", "mommy": "sarah", "mother": "sarah", "dad": "daniel", "daddy": "daniel",

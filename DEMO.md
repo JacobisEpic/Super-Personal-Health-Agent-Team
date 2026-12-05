@@ -1,20 +1,20 @@
 # Three-minute demonstration
 
-## Primary story: Maya coordinates care for her father Raj
+## Primary story: Maya coordinates care for her father David
 
 Open **Presenter tools** (under **Menu** on mobile) and select **Maya Patel** as the demo identity.
 Under **Reset fictional data**, choose **Main dataset** and **Reset all fictional profiles**.
-Use the patient selector to view **Raj Patel**.
+Use the patient selector to view **David Miller**.
 
 | Time | Action and expected result |
 |---|---|
-| 0:00-0:25 | Show Raj's records: PCP Dr. Elena Rivera, the March cardiology visit and Apple Watch steps. Show Maya can view Raj and Leo but not the Morgans. |
+| 0:00-0:25 | Show David's records: PCP Dr. Elena Rivera, the March cardiology visit and Apple Watch steps. Show Maya can view David and Leo but not the Morgans. |
 | 0:25-0:45 | Send "Dad prefers morning appointments." It is saved as a preference memory from Maya's caregiver conversation. |
-| 0:45-1:15 | **Advance to next morning**. The worker pulls two upstream cardiology records (sync), reviews Raj and posts a proactive message: a PCP blood pressure follow-up is due by April 28 and unconfirmed. |
+| 0:45-1:15 | **Advance to next morning**. The worker pulls two upstream cardiology records (sync), reviews David and posts a proactive message: a PCP blood pressure follow-up is due by April 28 and unconfirmed. |
 | 1:15-1:45 | Send "Can you help me book his follow-up appointment?" The reply lists the PCP, the insurance card (masked), simulated eligibility, simulated network status, and options with morning times first. |
 | 1:45-2:15 | In the conversation open **See appointment times**, inspect **Insurance checks**, and choose **Friday, April 17 at 9:00 AM** to see the exact draft. Choose **Approve simulated request**. Status is "Request sent" until confirmation. |
 | 2:15-2:40 | In **Presenter tools**, select **Simulate provider confirmation**. Chat shows the confirmation and the appointment is remembered. Open **Visit summary** to see source-backed items. |
-| 2:40-3:00 | Switch **Demo identity** to Leo: Raj is restricted, and "What medicine does Grandpa take?" is refused. Optional: Sarah can view Ruth but not approve for her. |
+| 2:40-3:00 | Switch **Demo identity** to Leo: David is restricted, and "What medicine does Grandpa take?" is refused. Optional: Sarah can view Ruth but not approve for her. |
 
 Failure controls (API): `POST /v1/demo/slots/slot_rv_2/unavailable` before approval gives a 409 and requires a new choice;
 `POST /v1/demo/providers/prov_rivera/status {"status":"offline"}` gives a 503 with nothing submitted.

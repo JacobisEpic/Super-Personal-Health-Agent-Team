@@ -140,7 +140,7 @@ without a known `X-Acting-User` with 401. `GET /v1/identities` lists synthetic n
 **View vs act.** Grants carry `view` and/or `act`. Read routes need `view`; preparing a request, approving, dismissing and
 confirming need `act` (403 "not authorized to act"). `GET /v1/household` returns each profile's `permissions`.
 
-| Acting user | Raj (care recipient) | Leo (child) | Ruth |
+| Acting user | David (care recipient) | Leo (child) | Ruth |
 |---|---|---|---|
 | Maya Patel (account owner) | view, act | view, act | none |
 | Sarah Morgan | none | none | view only |

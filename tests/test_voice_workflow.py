@@ -8,11 +8,11 @@ from app.voice import VoiceConfig
 from app.voice_transport import VoiceTransport
 from tests.test_voice import ENV, collection
 
-MAYA, DANIEL, B = {"X-Acting-User": "maya"}, {"X-Acting-User": "daniel"}, "/v1/profiles/raj"
+MAYA, DANIEL, B = {"X-Acting-User": "maya"}, {"X-Acting-User": "daniel"}, "/v1/profiles/david"
 APPROVED = dict(appointment_confirmed=True, appointment_date="2026-04-17", appointment_time="09:00",
                 appointment_timezone="America/New_York", provider_name="Dr. Rivera", confirmation_reference="RIV-42",
                 failure_reason=None)
-TURNS = [{"role": "agent", "message": "Can you confirm that time for Raj Patel?"},
+TURNS = [{"role": "agent", "message": "Can you confirm that time for David Miller?"},
          {"role": "user", "message": "Yes, he's confirmed, reference RIV-42."}]
 
 
@@ -87,7 +87,7 @@ def test_approval_calls_once_and_worker_records_the_confirmed_appointment(c, api
     variables = api.sent["conversation_initiation_client_data"]["dynamic_variables"]
     assert api.sent["to_number"] == "+15550001234" and variables["provider_name"] == "Dr. Elena Rivera"
     assert variables["preferred_window"] == variables["scheduling_preferences"] == "Friday, April 17, 2026 at 9:00 AM" and variables["current_date"] == "April 14, 2026"
-    assert "SYN-RP-48213" not in str(api.sent) and any("calling the office now at +1" in t for t in texts(c))
+    assert "SYN-DM-48213" not in str(api.sent) and any("calling the office now at +1" in t for t in texts(c))
     requested = next(a for a in called["actions"] if a["event_type"] == "REQUESTED")
     assert requested["actor"] == "voice call" and requested["payload"]["conversation_id"] == "conv_9"
     assert approve(c, task).json()["state"] == "REQUESTED" and approve(c, task, key="again").status_code == 409
@@ -107,7 +107,7 @@ def test_default_and_disabled_keep_the_simulated_desk(tmp_path, api):
     with app_client(tmp_path, api) as c:
         task = prepared(c)
         assert approve(c, task, None).json()["voice"] is None
-        done = c.post("/v1/demo/confirm", headers=MAYA, json={"client_action_id": "conf", "profile_id": "raj", "task_id": task["id"]})
+        done = c.post("/v1/demo/confirm", headers=MAYA, json={"client_action_id": "conf", "profile_id": "david", "task_id": task["id"]})
         assert done.json()["state"] == "RESOLVED" and api.dials == 0
     with app_client(tmp_path / "off", api, VOICE_CALL_ENABLED="false") as c:
         task = prepared(c)
@@ -147,7 +147,7 @@ def test_declined_change_and_unconfirmed_calls_leave_the_task_for_follow_up(c, a
     assert declined["state"] == "REQUESTED" and declined["voice"]["state"] == "follow_up"
     assert not saved(c) and api.dials == 1
     # The non-voice path can still finish the request.
-    done = c.post("/v1/demo/confirm", headers=MAYA, json={"client_action_id": "conf", "profile_id": "raj", "task_id": task["id"]})
+    done = c.post("/v1/demo/confirm", headers=MAYA, json={"client_action_id": "conf", "profile_id": "david", "task_id": task["id"]})
     assert done.json()["state"] == "RESOLVED"
 
 
@@ -255,7 +255,7 @@ def test_real_calendar_moves_the_fictional_timeline_onto_upcoming_dates(tmp_path
 def test_ingestion_cannot_impersonate_a_phone_confirmation_and_passed_times_are_not_offered(c, api):
     task = prepared(c)
     approve(c, task)
-    event = {"schema_version": 1, "profile_id": "raj", "source_type": "mock_provider", "source_name": "Phone call to scheduling desk",
+    event = {"schema_version": 1, "profile_id": "david", "source_type": "mock_provider", "source_name": "Phone call to scheduling desk",
              "external_id": "fake", "event_type": "provider_confirmation", "occurred_at": "2026-04-14T12:00:30+00:00",
              "payload": {"text": "Confirmed.", "task_id": task["id"], "plan_item_id": task["plan_item_id"],
                          "appointment_at": "2026-04-17T09:00:00-04:00"}}

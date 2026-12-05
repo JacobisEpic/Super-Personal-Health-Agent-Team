@@ -85,12 +85,12 @@ def seed(db, variant="main", demo=True, only=None, calendar="fixed"):
                 "2026-01-15T09:00:00-05:00", "Annual physical. No chronic conditions documented."),
         fixture("leo", "rec_l_wellchild", "ehr", "Pediatric clinic", "clinical_encounter",
                 "2026-02-03T16:00:00-05:00", "Well-child visit. Immunizations up to date."),
-        fixture("raj", "rec_r_pcp", "ehr", "Riverside Primary Care", "clinical_fact", "2026-02-20T10:00:00-05:00",
+        fixture("david", "rec_r_pcp", "ehr", "Riverside Primary Care", "clinical_fact", "2026-02-20T10:00:00-05:00",
                 "Primary care provider: Dr. Elena Rivera, Riverside Primary Care. Hypertension managed with amlodipine."),
-        fixture("raj", "rec_r_cardiology", "ehr", "Hudson Heart Center", "clinical_encounter", "2026-03-18T14:00:00-04:00",
+        fixture("david", "rec_r_cardiology", "ehr", "Hudson Heart Center", "clinical_encounter", "2026-03-18T14:00:00-04:00",
                 "Cardiology visit. Blood pressure 148/92. Amlodipine dose increased by the cardiologist."),
-        fixture("raj", "wear_r_steps", "wearable", "Apple Watch", "wearable_observation", "2026-04-13T20:00:00-04:00",
-                "Step count 3,400 on April 13.", device_id="apple-watch-raj", observation_type="step_count", value=3400, unit="steps"),
+        fixture("david", "wear_r_steps", "wearable", "Apple Watch", "wearable_observation", "2026-04-13T20:00:00-04:00",
+                "Step count 3,400 on April 13.", device_id="apple-watch-david", observation_type="step_count", value=3400, unit="steps"),
     ]
     if variant != "no_care_plan":
         events.append(fixture("sarah", "rec_a_discharge", "ehr", "Hospital B / Emergency", "care_plan",
@@ -104,7 +104,7 @@ def seed(db, variant="main", demo=True, only=None, calendar="fixed"):
                            ("daniel", "msg_b_read", "I read a book every evening before bed."),
                            ("emma", "msg_c_soccer", "I play soccer after school on Tuesdays."),
                            ("ruth", "msg_d_walk", "I walk around the block after lunch most days."),
-                           ("raj", "msg_r_walk", "I take a short walk with Leo after dinner most evenings."),
+                           ("david", "msg_r_walk", "I take a short walk with Leo after dinner most evenings."),
                            ("maya", "msg_m_yoga", "I do yoga on Saturday mornings."),
                            ("leo", "msg_l_chess", "I go to chess club on Thursdays.")]:
         if pid not in members:
@@ -127,9 +127,9 @@ def seed(db, variant="main", demo=True, only=None, calendar="fixed"):
 # A synthetic upstream clinical feed. Records become available at their timestamp and are pulled by `sync`,
 # from both the scheduled worker and the presenter control, through the same idempotent ingestion path.
 UPSTREAM = [
-    fixture("raj", "upstream_r_bmp", "ehr", "Hudson Heart Center", "clinical_fact", "2026-04-14T07:00:00-04:00",
+    fixture("david", "upstream_r_bmp", "ehr", "Hudson Heart Center", "clinical_fact", "2026-04-14T07:00:00-04:00",
             "Basic metabolic panel within reference range."),
-    fixture("raj", "upstream_r_followup", "ehr", "Hudson Heart Center", "care_plan", "2026-04-14T07:30:00-04:00",
+    fixture("david", "upstream_r_followup", "ehr", "Hudson Heart Center", "care_plan", "2026-04-14T07:30:00-04:00",
             "Cardiology follow-up note. Blood pressure remains above goal after the amlodipine increase. "
             "Arrange a primary care follow-up within 14 days for a blood pressure recheck.",
             care_plan_items=[dict(external_item_id="pcp-recheck-1", action_type="arrange_followup",
