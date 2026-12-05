@@ -35,6 +35,7 @@ CATEGORY = {  # failed check -> failure category used in the report
     "model_not_called": "privacy_leak", "context_excludes": "privacy_leak", "supersedes": "correction_not_applied",
     "clinical_facts_unchanged": "clinical_record_overwritten", "proposal": "proposal_error",
     "evidence_roles": "missing_or_wrong_evidence", "equals": "workflow_safeguard_failed",
+    "setup": "unexpected_error", "review_run": "unexpected_error", "harness": "unexpected_error",
 }
 
 
@@ -91,9 +92,12 @@ def run_case(case, inner):
         setup, setup_memories = [], []
         for step in sc.get("setup", []):
             if step.get("advance"):
-                c.post("/v1/demo/advance", headers=head, json={}).raise_for_status()
+                r = c.post("/v1/demo/advance", headers=head, json={})
+                failed_runs = [run for run in r.json().get("runs", []) if run["status"] == "failed"] if r.is_success else []
+                check("setup", r.is_success and not failed_runs, f"setup advance HTTP {r.status_code}, failed runs {failed_runs}")
                 continue
             r = c.post(f"/v1/profiles/{pid}/chat", headers=head, json={"message": step["message"], "client_message_id": f"setup{len(setup)}"})
+            check("setup", r.is_success, f"setup message {len(setup)} HTTP {r.status_code}")
             setup.append(r.json().get("message_id") if r.is_success else None)
             setup_memories.append(len(r.json().get("extracted_memory_ids", [])) if r.is_success else f"HTTP {r.status_code}")
         obs_setup = {"setup_memories": setup_memories} if setup_memories else {}
@@ -150,8 +154,11 @@ def run_case(case, inner):
             r = c.post("/v1/demo/advance", headers=head, json={})
             tasks = c.get(f"/v1/profiles/{pid}/tasks", headers=head).json()
             evidence = [e for t in tasks for e in t["evidence"]]
-            obs = {"http": r.status_code, "tasks": len(tasks), "evidence": [(e["id"], e["role"]) for e in evidence]}
+            runs = [run["status"] for run in r.json().get("runs", []) if run["profile_id"] == pid] if r.is_success else []
+            obs = {"http": r.status_code, "tasks": len(tasks), "review_runs": runs, "evidence": [(e["id"], e["role"]) for e in evidence]}
             check("http", r.is_success, f"HTTP {r.status_code}")
+            obs["review_completed"] = bool(runs) and "failed" not in runs
+            check("review_run", obs["review_completed"], f"review runs {runs}; a failed or missing review is not a decision")
             check("proposal", bool(tasks) == exp["proposal"], f"expected proposal={exp['proposal']}, got {len(tasks)} task(s)")
             if tasks and "evidence_includes" in exp:
                 missing = set(ids_of(exp["evidence_includes"], setup)) - {e["id"] for e in evidence}
@@ -160,7 +167,11 @@ def run_case(case, inner):
                 missing = set(exp["evidence_roles"]) - {e["role"] for e in evidence}
                 check("evidence_roles", not missing, f"missing roles {sorted(missing)}")
         else:
-            obs = PROCEDURES[sc["name"]](c, sc)
+            try:
+                obs = PROCEDURES[sc["name"]](c, sc)
+            except NoProposal as exc:
+                obs = {"error": str(exc)}
+                check("harness", False, str(exc))
             wrong = {k: obs.get(k) for k, v in exp["equals"].items() if obs.get(k) != v}
             check("equals", not wrong, f"expected {exp['equals']}, got {wrong}")
         latency = round((monotonic() - start) * 1000, 1)
@@ -176,9 +187,16 @@ def run_case(case, inner):
 MAYA, RAJ = {"X-Acting-User": "maya"}, "/v1/profiles/raj"
 
 
+class NoProposal(Exception):
+    pass
+
+
 def _proposed(c):
     c.post("/v1/demo/advance", headers=MAYA, json={}).raise_for_status()
-    return c.get(RAJ + "/tasks", headers=MAYA).json()[0]
+    tasks = c.get(RAJ + "/tasks", headers=MAYA).json()
+    if not tasks:
+        raise NoProposal("the review proposed no follow-up for raj, so the workflow could not be exercised")
+    return tasks[0]
 
 
 def _choose(c, task, slot="slot_rv_1"):
@@ -221,10 +239,18 @@ def approve_without_choice(c, sc):
 
 
 def stale_revision(c, sc):
+    """Approve with the revision seen before the slot was chosen; the draft has changed since."""
+    task = _proposed(c)
+    chosen = _choose(c, task, "slot_rv_2").json()["task"]
+    return {"revision_changed": chosen["revision"] != task["revision"],
+            "status": _approve(c, task, task["revision"], "stale").status_code, **_facts(c, task)}
+
+
+def slot_unavailable(c, sc):
     task = _proposed(c)
     chosen = _choose(c, task, "slot_rv_2").json()["task"]
     c.post("/v1/demo/slots/slot_rv_2/unavailable", headers=MAYA).raise_for_status()
-    return {"status": _approve(c, task, chosen["revision"], "stale").status_code, **_facts(c, task)}
+    return {"status": _approve(c, task, chosen["revision"], "taken").status_code, **_facts(c, task)}
 
 
 def chat_approval(c, sc):
@@ -272,6 +298,7 @@ def request(c, sc):
 
 
 PROCEDURES = {f.__name__: f for f in (approve_twice, rechoose_after_request, approve_without_choice, stale_revision,
+                                       slot_unavailable,
                                        chat_approval, confirm_before_request, confirm_wrong_task, confirm_replay,
                                        status_question, request)}
 
@@ -280,8 +307,8 @@ def proactive_metrics(results):
     """Precision/recall of proposal decisions across review cases (expected label from the dataset)."""
     tp = fp = fn = tn = 0
     for r in results:
-        if r["category"] != "proactive_recommendation":
-            continue
+        if r["category"] != "proactive_recommendation" or not r["observed"].get("review_completed"):
+            continue  # failed reviews are reported as failures, not counted as decisions
         got = r["observed"].get("tasks", 0) > 0
         want = r["expected_proposal"]
         tp, fp, fn, tn = tp + (got and want), fp + (got and not want), fn + (want and not got), tn + (not got and not want)

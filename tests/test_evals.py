@@ -69,3 +69,30 @@ def test_judge_is_advisory_and_needs_its_own_model(monkeypatch, tmp_path):
     assert run.main(["--only", "ground-allergy", "--judge", "--out", str(tmp_path)]) == 0  # low scores do not fail a case
     result = json.loads(next(tmp_path.glob("*.jsonl")).read_text())
     assert result["judge"]["grounded"] == 1 and result["judge_model"] == "judge-test" and result["passed"]
+
+
+class DownModel(run.models.MockModel):
+    def review(self, context):
+        raise run.models.ModelFailure("unavailable")
+
+
+def test_failed_review_is_a_failure_not_a_correct_negative(tmp_path):
+    negative, positive, workflow = (next(c for c in cases() if c["id"] == i) for i in ("pro-no-symptom", "pro-raj-due", "appr-stale-revision"))
+    results = [{**run.run_case(c, DownModel()), "expected_proposal": c["expect"].get("proposal")} for c in (negative, positive)]
+    assert not any(r["passed"] for r in results)
+    assert all("unexpected_error" in r["failure_categories"] for r in results)
+    assert run.proactive_metrics(results)["tn"] == run.proactive_metrics(results)["fn"] == 0
+    result = run.run_case(workflow, DownModel())  # no proposal to act on: recorded, not raised
+    assert not result["passed"] and "unexpected_error" in result["failure_categories"]
+
+
+def test_judge_endpoint_never_receives_the_evaluated_provider_key(monkeypatch):
+    from evals import judge
+    monkeypatch.setenv("LLM_API_KEY", "provider-key")
+    monkeypatch.setenv("JUDGE_MODEL", "judge-test")
+    monkeypatch.setenv("JUDGE_BASE_URL", "https://judge.example/v1")
+    monkeypatch.delenv("JUDGE_API_KEY", raising=False)
+    with pytest.raises(SystemExit):
+        judge.Judge()
+    monkeypatch.delenv("JUDGE_BASE_URL")
+    assert judge.Judge().key == "provider-key"

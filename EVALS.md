@@ -15,7 +15,7 @@ JUDGE_MODEL=<model> JUDGE_API_KEY=... uv run --locked python -m evals.run --prov
 - `evals/reports/scripted-baseline.md` is a committed scripted run. **No live-model results have been produced yet.** A live report must come from an actual `--provider live` (or `chatgpt`) run.
 
 ## What is measured
-`evals/dataset.jsonl` holds 53 synthetic cases across 11 categories. Each case is a positive case, a negative control or a natural-language variation, and has a risk level.
+`evals/dataset.jsonl` holds 54 synthetic cases across 11 categories. Each case is a positive case, a negative control or a natural-language variation, and has a risk level.
 
 | Category | What a pass means |
 |---|---|
