@@ -96,3 +96,13 @@ def test_judge_endpoint_never_receives_the_evaluated_provider_key(monkeypatch):
         judge.Judge()
     monkeypatch.delenv("JUDGE_BASE_URL")
     assert judge.Judge().key == "provider-key"
+
+
+def test_compare_refuses_different_dataset_versions_and_reports_changes(tmp_path):
+    from evals import compare
+    base = compare.load(run.HERE / "reports" / "scripted-baseline.jsonl")
+    flipped = [{**r, "provider": "live", "model": "m", "passed": not r["passed"]} if r["id"] == "ground-allergy" else r for r in base]
+    text = compare.compare(base, flipped)
+    assert "| ground-allergy | high | PASS | FAIL |" in text and "not clinical validation" in text
+    with pytest.raises(SystemExit, match="different dataset"):
+        compare.compare(base, [{**r, "dataset_version": "other"} for r in base])
