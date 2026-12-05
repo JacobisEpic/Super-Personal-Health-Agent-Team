@@ -27,7 +27,7 @@ The scripted model gives the reproducible offline presentation.
 - **Already confirmed** suppresses the arrangement task even after a symptom report.
 - **No care plan** prevents the system from inventing a clinician instruction or deadline.
 - **No pollen** still allows an evidence-backed follow-up.
-- For a correction, send “Actually, I meant I coughed once, not twice.” Inspect the active fact and its new source. The prior version remains available through the memory API.
+- For a correction, send “Actually, I meant I woke up coughing once, not twice.” Inspect the active fact and its new source. The prior version remains available through the memory API.
 - If the live model times out, retry the saved message. For a reliable fallback, stop the server, run the command below, reset the main dataset and replay the script.
 
 ```sh

@@ -283,6 +283,7 @@ async function changeActor() {
   await changeProfile();
 }
 
+const newId = () => crypto.randomUUID ? crypto.randomUUID() : "msg-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10);
 const postChat = (message, id) => api("/v1/profiles/" + state.profile + "/chat", {message, client_message_id: id});
 el("profile").onchange = changeProfile;
 el("actor").onchange = () => changeActor().catch(e => notify(e.message, true));
@@ -295,7 +296,7 @@ el("chat-form").onsubmit = e => {
   e.preventDefault();
   const text = el("message").value.trim();
   if (!text) return;
-  const id = state.draft?.text === text ? state.draft.id : crypto.randomUUID();
+  const id = state.draft?.text === text ? state.draft.id : newId();
   state.draft = {text, id};
   action(async () => {
     const reply = await postChat(text, id);
@@ -306,7 +307,9 @@ el("chat-form").onsubmit = e => {
 };
 el("advance").onclick = () => action(async () => {
   const r = await api("/v1/demo/advance", {});
-  return "Demo clock advanced. " + (r.runs.map(run => pretty(run.status)).join(" · ") || "No reviews due.");
+  if (r.runs.some(run => run.status === "failed")) throw new Error("Demo clock advanced, but a scheduled review failed. Retry Advance or Run review.");
+  if (r.runs.some(run => run.status === "accepted")) return "Demo clock advanced to next morning. New care insight proposed.";
+  return r.runs.length ? "Demo clock advanced to next morning. No new care action needed." : "Demo clock is already at next morning. No reviews due.";
 });
 el("review").onclick = () => action(async () => {
   const r = await api("/v1/profiles/" + state.profile + "/agent/review", {reason: "console"});

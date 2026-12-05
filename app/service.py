@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from .access import MEMBERS, mentioned_members, relationship
-from .context import retrieve
+from .context import is_negated, retrieve
 from .domain import ChatOutput, ReviewOutput
 from .fixtures import fixture, morning_environment, seed
 from .model import ModelFailure, correction
@@ -119,6 +119,7 @@ class Service:
                             plan_ids = {task["plan_item_id"] for task in context["tasks"]}
                             evidence = [p["source_id"] for p in context["plans"] if p["id"] in plan_ids]
                             evidence.extend(t["resolution_event_id"] for t in context["tasks"] if t["resolution_event_id"])
+                        active_patient_keys = {f["canonical_key"] for f in context["facts"] if f["source_type"] == "patient"}
                         seen = set()
                         # Only the patient's own words become patient-reported memory, never a caregiver's.
                         for fact in output.facts if actor == pid else []:
@@ -133,7 +134,9 @@ class Service:
                                 and f["kind"] == fact.kind and f["category"] == fact.category for f in context["facts"]
                             )):
                                 raise EvidenceError("invalid_correction")
-                            if correction(body.message) and not fact.correction_of:
+                            if not fact.correction_of and correction(body.message) and (
+                                fact.canonical_key in active_patient_keys or is_negated(fact.source_excerpt)
+                            ):
                                 raise EvidenceError("unmatched_correction")
                             mids.append(add_memory(db, pid, source, fact.kind, fact.category, fact.canonical_key,
                                         fact.source_excerpt, {"frequency": fact.frequency,"time_window": fact.time_window}, fact.correction_of))
@@ -230,13 +233,14 @@ class Service:
                     if not due and (self.demo or not person["dirty"]):
                         continue
                 result = self.review(pid, "scheduled" if due else "event", initiator)
-                with connect(self.path) as db:
-                    if due:
-                        zone = ZoneInfo(person["timezone"])
-                        tomorrow = datetime.fromisoformat(current).astimezone(zone).date() + timedelta(days=1)
-                        next_at = utc(datetime.combine(tomorrow, time(8), zone))
-                        db.execute("UPDATE profiles SET next_review=? WHERE id=?", (next_at, pid))
-                    db.execute("UPDATE profiles SET dirty=0 WHERE id=?", (pid,))
+                if result["status"] != "failed":
+                    with connect(self.path) as db:
+                        if due:
+                            zone = ZoneInfo(person["timezone"])
+                            tomorrow = datetime.fromisoformat(current).astimezone(zone).date() + timedelta(days=1)
+                            next_at = utc(datetime.combine(tomorrow, time(8), zone))
+                            db.execute("UPDATE profiles SET next_review=? WHERE id=?", (next_at, pid))
+                        db.execute("UPDATE profiles SET dirty=0 WHERE id=?", (pid,))
                 results.append(result)
         return results
 
@@ -266,9 +270,11 @@ class Service:
             when = (datetime.fromisoformat(now(db)) + timedelta(minutes=1)).isoformat()
             db.execute("UPDATE settings SET clock=?", (when,))
             date = max(datetime.fromisoformat(task["due_date"]).date(), datetime.fromisoformat(when).astimezone(zone).date() + timedelta(days=1))
-            appointment = datetime.combine(date, time(10, 30), zone).isoformat()
+            appointment_dt = datetime.combine(date, time(10, 30), zone)
+            appointment = appointment_dt.isoformat()
+            display_time = f"{appointment_dt.strftime('%B')} {appointment_dt.day} at {appointment_dt.strftime('%I:%M %p %Z').lstrip('0')}"
             event = fixture(pid, body.client_action_id, "mock_provider", "Simulated scheduling desk", "provider_confirmation",
-                            when, f"Simulated appointment confirmed for {appointment}.", task_id=tid,
+                            when, f"Simulated appointment confirmed for {display_time}.", task_id=tid,
                             plan_item_id=task["plan_item_id"], appointment_at=appointment)
             source, _ = insert_event(db, event)
             apply_confirmation(db, source)

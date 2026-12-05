@@ -68,3 +68,15 @@ def test_missing_credentials(monkeypatch):
     assert not live.configured
     with pytest.raises(ModelFailure, match="configuration_missing"):
         live.chat("synthetic", {})
+
+
+def test_empty_env_vars_use_defaults(tmp_path, monkeypatch):
+    for key in ("DEMO_MODE", "LLM_MODE", "LLM_BASE_URL", "LLM_TIMEOUT", "WORKER_INTERVAL"):
+        monkeypatch.setenv(key, "")
+    live = LiveModel()
+    assert live.url == "https://api.openai.com/v1/chat/completions"
+    assert live.timeout == 25.0
+    with TestClient(create_app(tmp_path / "defaults.db")) as c:
+        health = c.get("/health").json()
+        assert health["llm_mode"] == "mock" and health["demo_mode"] is True
+
