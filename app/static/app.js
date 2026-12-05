@@ -375,14 +375,15 @@ function callDetails(task) {
     const call = await api(taskPath(task, "voice"));
     const {transcript = [], ...outcome} = call.outcome || {};
     const t = call.timings;
+    const spoken = text => text.replace(/\[[a-z ]+\]\s*/g, "");
     const facts = [call.state === "pending" ? "Call in progress" : outcome.status ? "Result: " + outcome.status.replaceAll("_", " ") : "No result was retrieved",
       t.call_duration_secs != null && "Call length " + Math.round(t.call_duration_secs) + " s",
       t.post_call_processing_secs != null && "Result recorded " + t.post_call_processing_secs + " s after the call ended",
       t.total_secs != null && "Approval to result " + t.total_secs + " s"].filter(Boolean);
     showSheet("call", "Call to the scheduling office", meta(facts.join(" · ")),
       ...(call.reasons.length ? [meta("Why: " + call.reasons.map(r => r.replaceAll("_", " ")).join(", "))] : []),
-      ...(outcome.evidence_excerpt ? [node("blockquote", outcome.evidence_excerpt)] : []),
-      details("Transcript (" + transcript.length + ")", ...(transcript.length ? transcript.map(turn => p((turn.role === "agent" ? "STAR: " : "Office: ") + turn.message)) : [meta("No transcript is available yet.")])),
+      ...(outcome.evidence_excerpt ? [node("blockquote", spoken(outcome.evidence_excerpt).replaceAll("Receptionist:", "Office:"))] : []),
+      details("Transcript (" + transcript.length + ")", ...(transcript.length ? transcript.map(turn => p((turn.role === "agent" ? "STAR: " : "Office: ") + spoken(turn.message))) : [meta("No transcript is available yet.")])),
       details("Execution evidence", node("pre", JSON.stringify({conversation_id: call.conversation_id, call_sid: call.call_sid, phase: call.phase, approved_at: call.approved_at, proposed_at: call.proposed_at, timings: t, request: call.request, outcome}, null, 2))));
   }, "Loading call details…"));
 }
