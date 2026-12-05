@@ -23,8 +23,16 @@ Use one server process and the same working directory across restarts.
 Select Sarah, choose **Use demo message**, then **Send**.
 Reload to see the stored report, follow **Demo controls**, and select **Advance to next morning**.
 Inspect the insight's source records, approve the simulated request, and simulate provider confirmation.
-Switch to Daniel to inspect a separate profile.
+Switch **Acting as** to Daniel to inspect a separate profile; Sarah's account cannot open Daniel's record.
 Select **Main dataset** and **Reset dataset** to repeat.
+
+### Household permissions
+
+The console acts as simulated household members (`app/access.py`). Sarah (Account Owner) may open Emma's and Ruth's profiles but not Daniel's.
+- Caregiving: act as Sarah, select Ruth, ask "How did Mom sleep last night?" for an Oura Ring–attributed answer.
+- Restricted access: act as Emma, ask "How is Mom's asthma doing?". The request is refused before any retrieval or model call.
+- Wearables: synthetic Oura Ring and Apple Watch observations arrive through `POST /v1/events` as `source_type: wearable`.
+
 See the [presenter runbook](DEMO.md).
 
 ## Configure the model and clock

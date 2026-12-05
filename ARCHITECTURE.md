@@ -30,6 +30,7 @@ Clinical JSON / environment / chat
 | `app/main.py`, `app/static/` | HTTP contracts, single-worker lifespan and same-origin browser console. |
 | `app/domain.py`, `app/store.py`, `app/fixtures.py` | Validated normalized inputs, SQLite transactions, immutable source records and synthetic adapters. |
 | `app/context.py`, `app/model.py` | Retrieve same-profile evidence, extract or supersede patient facts, select answer excerpts and propose bounded actions. |
+| `app/access.py` | Synthetic household members, explicit grants and the one `relationship(actor, patient)` policy every route and chat request checks before retrieval. |
 | `app/service.py`, `app/workflow.py` | Serialize mutations per profile, coordinate model calls, validate outputs and enforce consent and transitions. |
 
 ## Memory and time
@@ -74,5 +75,6 @@ The urgent route directs someone reporting severe breathing difficulty toward im
 
 ## Deployment boundary
 
-This local system trusts its synthetic ingestion adapters and grants a fixed household access to both demo profiles.
+This local system trusts its synthetic ingestion adapters. The acting user is a simulated `X-Acting-User` header checked against a fixed synthetic permission matrix in `app/access.py`; it is not authentication.
+Unauthorized requests fail before retrieval, so restricted records never enter model context. Chat requests that name another household member are refused or redirected without a model call; this name and relationship-word matching is deliberately simple and can over-refuse.
 A real deployment would require identity, consent and revocation, least-privilege access, protected transport and storage, retention and deletion policies, restricted audit access, model data agreements, clinical oversight and legal review.

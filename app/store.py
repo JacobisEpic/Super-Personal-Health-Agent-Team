@@ -9,7 +9,7 @@ from fastapi import HTTPException
 
 START = "2026-04-13T21:00:00+00:00"
 MORNING = "2026-04-14T12:00:00+00:00"
-PROFILES = ("sarah", "daniel")
+PROFILES = ("sarah", "daniel", "emma", "ruth")
 JSON_FIELDS = {"payload", "structured_value", "trigger_conditions", "evidence", "result",
                "retrieved_source_ids", "insight_ids", "task_ids", "reply_evidence_ids"}
 SCHEMA = """
@@ -162,5 +162,9 @@ def insert_event(db, event, stable_id=None):
                    item.action_type, item.due_date.isoformat(), encode(item.trigger_conditions)))
     if event.source_type == "ehr":
         add_memory(db, pid, source, "clinical", event.event_type, sid, payload["text"], {}, mid=f"mem_{sid}" if stable_id else None)
+    elif event.source_type == "wearable":
+        value = {k: payload.get(k) for k in ("device_id", "observation_type", "value", "unit")}
+        add_memory(db, pid, source, "episodic", "wearable", payload["observation_type"], payload["text"], value,
+                   mid=f"mem_{sid}" if stable_id else None)
     db.execute("UPDATE profiles SET dirty=1 WHERE id=?", (pid,))
     return source, True

@@ -27,16 +27,20 @@ class Payload(Model):
     task_id: Id | None = None
     appointment_at: AwareDatetime | None = None
     correction_of: Id | None = None
+    device_id: Id | None = None
+    observation_type: Literal["sleep_duration", "step_count", "resting_heart_rate"] | None = None
+    value: float | None = None
+    unit: Annotated[str, Field(min_length=1, max_length=20)] | None = None
 
 
 class Event(Model):
     schema_version: Literal[1]
     profile_id: Id
-    source_type: Literal["ehr", "patient", "environment", "mock_provider"]
+    source_type: Literal["ehr", "patient", "environment", "mock_provider", "wearable"]
     source_name: Annotated[str, Field(min_length=1, max_length=120)]
     external_id: Id
     event_type: Literal["clinical_fact", "clinical_encounter", "care_plan", "environment_observation",
-                        "patient_observation", "provider_confirmation", "memory_correction"]
+                        "patient_observation", "provider_confirmation", "memory_correction", "wearable_observation"]
     occurred_at: AwareDatetime
     payload: Payload
 
@@ -44,7 +48,8 @@ class Event(Model):
     def validate_adapter(self):
         kinds = {"ehr": {"clinical_fact", "clinical_encounter", "care_plan"},
                  "patient": {"patient_observation", "memory_correction"},
-                 "environment": {"environment_observation"}, "mock_provider": {"provider_confirmation"}}
+                 "environment": {"environment_observation"}, "mock_provider": {"provider_confirmation"},
+                 "wearable": {"wearable_observation"}}
         if self.event_type not in kinds[self.source_type]:
             raise ValueError("Event type is incompatible with source adapter")
         if bool(self.payload.care_plan_items) != (self.event_type == "care_plan"):
@@ -58,6 +63,11 @@ class Event(Model):
             raise ValueError("Confirmation requires a plan item and appointment time")
         if self.payload.task_id and not confirmation:
             raise ValueError("Task reference is for provider confirmation only")
+        wearable = self.event_type == "wearable_observation"
+        if wearable != bool(self.payload.device_id and self.payload.observation_type):
+            raise ValueError("Wearable observations require device_id and observation_type")
+        if not wearable and (self.payload.value is not None or self.payload.unit):
+            raise ValueError("Measured values are for wearable observations only")
         return self
 
 
