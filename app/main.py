@@ -28,7 +28,7 @@ Limit = Annotated[int, Query(ge=1, le=100)]
 Actor = Annotated[str | None, Depends(acting_user)]
 
 
-def create_app(path=None, provider=None, demo=None, interval=None, auth=None, voice=None, calendar=None):
+def create_app(path=None, provider=None, demo=None, interval=None, auth=None, voice=None, calendar=None, prepared=()):
     # required: every patient route needs X-Acting-User (fail closed). legacy: no header acts as the URL patient.
     auth = auth or os.getenv("HOUSEHOLD_AUTH") or "required"
     if auth not in {"required", "legacy"}:
@@ -54,7 +54,7 @@ def create_app(path=None, provider=None, demo=None, interval=None, auth=None, vo
     @asynccontextmanager
     async def lifespan(app):
         nonlocal worker_error
-        service = app.state.service = Service(path, model, demo, voice, calendar)
+        service = app.state.service = Service(path, model, demo, voice, calendar, prepared)
         stopping = StopEvent()
 
         def work():

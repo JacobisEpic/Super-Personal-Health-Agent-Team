@@ -14,7 +14,7 @@ from .context import is_negated, retrieve
 from .domain import ChatOutput, ReviewOutput
 from .coordination import coordinate, label, prepare_request, seed_directory
 from .fixtures import fixture, morning_environment, seed, upstream_due
-from .model import ModelFailure, correction
+from .model import MockModel, ModelFailure, correction
 from .store import (MORNING, PROFILES, add_memory, calendar_offset, connect, encode, initialize, insert_event, now,
                     one, plan_id, profile, scoped, shift, uid, utc, utcnow)
 from .voice_transport import call_request, decide, evidence as voice_evidence
@@ -29,8 +29,9 @@ SAFETY_REPLY = "If you are having severe trouble breathing or another medical em
 
 
 class Service:
-    def __init__(self, path, model, demo=True, voice=None, calendar="fixed"):
+    def __init__(self, path, model, demo=True, voice=None, calendar="fixed", prepare=()):
         self.path, self.model, self.demo, self.voice, self.calendar = path, model, demo, voice, calendar
+        self.prepared = tuple(prepare)
         self.locks = {pid: RLock() for pid in PROFILES}
         initialize(path)
         with connect(path) as db:
@@ -67,6 +68,10 @@ class Service:
             if not self.demo or db.execute("PRAGMA application_id").fetchone()[0] != 1129270868:
                 raise HTTPException(409, "Reset requires an owned synthetic demo database")
             seed(db, variant, calendar=self.calendar)
+        if variant == "main":
+            for pid in self.prepared:
+                self.prepare(pid, live=False)
+        with connect(self.path) as db:
             return {"status": "reset", "profile_ids": list(PROFILES), "clock": now(db), "variant": variant}
 
     def ingest(self, event):
@@ -247,14 +252,28 @@ class Service:
             return "I could not find that information in your available records."
         return "I saved your message in this conversation."
 
-    def review(self, pid, trigger="manual", initiator="console"):
+    def prepare(self, pid, live=True):
+        """Persist one validated follow-up proposal for a presentation profile. Reused once stored.
+
+        One live review is tried when requested. If it is unavailable or fails validation, the deterministic
+        reviewer runs through the same evidence validation, and the run records which reviewer produced it."""
+        with connect(self.path) as db:
+            if one(db, "SELECT id FROM tasks WHERE profile_id=? LIMIT 1", (pid,)):
+                return {"status": "reused"}
+        outcome = self.review(pid, "scheduled", "demo_preparation") if live and self.model.configured else None
+        if not outcome or outcome["status"] != "accepted":
+            outcome = self.review(pid, "scheduled", "demo_preparation_deterministic", MockModel())
+        return outcome
+
+    def review(self, pid, trigger="manual", initiator="console", model=None):
+        model = model or self.model
         with self.lock(pid):
             started = monotonic()
             rid = uid("run")
             with connect(self.path) as db:
                 context = retrieve(db, pid)
                 db.execute("INSERT INTO runs VALUES (?,?,?,?,?,NULL,?,?,?,?,?,?,?,NULL)", (rid, pid, trigger,
-                           initiator, utcnow(), context["as_of"], "running", self.model.mode,
+                           initiator, utcnow(), context["as_of"], "running", model.mode,
                            encode(sorted(context["sources"])), "Retrieving and reviewing evidence", "[]", "[]"))
             ids, tids = [], []
 
@@ -265,8 +284,8 @@ class Service:
                 return {"run_id": rid, "profile_id": pid, "status": status, "summary": summary, "insight_ids": ids, "task_ids": tids}
 
             try:
-                output = ReviewOutput.model_validate(self.model.review(context))
-                verified = [(candidate, *validate_candidate(candidate, context, getattr(self.model, "supports_followup", None)))
+                output = ReviewOutput.model_validate(model.review(context))
+                verified = [(candidate, *validate_candidate(candidate, context, getattr(model, "supports_followup", None)))
                             for candidate in output.candidates]
                 with connect(self.path) as db:
                     for candidate, plan, evidence in verified:
