@@ -226,9 +226,13 @@ def test_unconfirmed_offer():
     assert outcome(data=GOOD, transcript=offer).reasons == ["no_explicit_receptionist_confirmation"]
     negated = TRANSCRIPT[:3] + [{"role": "user", "time_in_call_secs": 9, "message": "Sorry, I can't confirm that yet."}]
     assert outcome(data=GOOD, transcript=negated).status == "review_required"
-    for promise in ("I'll call you back to confirm.", "Booked tentatively, we will confirm tomorrow."):
+    for promise in ("I'll call you back to confirm.", "Booked tentatively, we will confirm tomorrow.",
+                    "We'll follow up and confirm the time."):
         deferred = TRANSCRIPT[:3] + [{"role": "user", "time_in_call_secs": 9, "message": promise}]
         assert outcome(data=GOOD, transcript=deferred).reasons == ["no_explicit_receptionist_confirmation"]
+    reminder = TRANSCRIPT[:3] + [{"role": "user", "time_in_call_secs": 9,
+                                  "message": "He's booked for Monday at 9:30. We'll follow up with a reminder."}]
+    assert outcome(data=GOOD, transcript=reminder).status == "confirmed"
 
 
 @pytest.mark.parametrize("field,value,reason", [
