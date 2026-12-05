@@ -93,7 +93,7 @@ def run_case(case, inner):
         for step in sc.get("setup", []):
             if step.get("advance"):
                 r = c.post("/v1/demo/advance", headers=head, json={})
-                failed_runs = [run for run in r.json().get("runs", []) if run["status"] == "failed"] if r.is_success else []
+                failed_runs = [run for run in r.json().get("runs", []) if run["profile_id"] == pid and run["status"] == "failed"] if r.is_success else []
                 check("setup", r.is_success and not failed_runs, f"setup advance HTTP {r.status_code}, failed runs {failed_runs}")
                 continue
             r = c.post(f"/v1/profiles/{pid}/chat", headers=head, json={"message": step["message"], "client_message_id": f"setup{len(setup)}"})
