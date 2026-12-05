@@ -1,6 +1,6 @@
-# Continuum
+# STAR
 
-Continuum connects a fictional patient's clinical records, reported symptoms and routines to a documented care plan.
+STAR connects a fictional patient's clinical records, reported symptoms and routines to a documented care plan.
 A background review can propose a follow-up, show its evidence and track an approved simulated request through appointment confirmation.
 
 ## Run locally
@@ -14,17 +14,17 @@ uv run --locked python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 Open the [care workspace](http://127.0.0.1:8000) or the [interactive API](http://127.0.0.1:8000/docs).
-The first launch seeds two fictional adult profiles in an ignored SQLite file.
+The first launch seeds two fictional households in an ignored SQLite file.
 The default mode runs offline with a prominently labeled scripted model.
 Use one server process and the same working directory across restarts.
 
 ## Three-minute demo
 
 Primary demo: act as Maya, select Raj and follow [DEMO.md](DEMO.md). Asthma fallback: act as and select Sarah, choose **Use demo message**, then **Send**.
-Reload to see the stored report, follow **Demo controls**, and select **Advance to next morning**.
+Reload to see the stored report, follow **Presenter tools**, and select **Advance to next morning**.
 Inspect the insight's source records, approve the simulated request, and simulate provider confirmation.
-Switch **Acting as** to Daniel to inspect a separate profile; Sarah's account cannot open Daniel's record.
-Select **Main dataset** and **Reset dataset** to repeat.
+Switch **Demo identity** to Daniel to inspect a separate profile; Sarah's account cannot open Daniel's record.
+Select **Main dataset** and **Reset all fictional profiles** to repeat.
 
 ### Household permissions
 
@@ -83,7 +83,7 @@ An exit status of 2 means live configuration is missing.
 - A failed chat line has a retry button. The API accepts the original client message ID for a safe retry.
 - A review can return an empty result. Check the selected profile, active patient report, clinician trigger, dataset variant and review log.
 - A stalled presentation can use **Run review**. For an offline fallback, restart explicitly in mock mode and reset the synthetic demo.
-- SQLite files live under `.runtime/`. A restart reopens them. Reset affects both profiles in the owned demonstration database.
+- SQLite files live under `.runtime/`. A restart reopens them. Reset affects all fictional profiles in the owned demonstration database.
 
 ## Integration and limits
 

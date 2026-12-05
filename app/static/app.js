@@ -1,375 +1,657 @@
 "use strict";
 
 const el = id => document.getElementById(id);
-const state = {actor: "", names: {}, profile: "", name: "", generation: 0, request: 0, busy: false, demo: true, previous: {}, sourceRequest: 0, draft: null, polling: false};
-const sections = ["records", "timeline", "messages", "memory", "insights", "tasks", "runs"];
-const counts = ["record-count", "memory-count", "inbox-count", "task-count"];
-const stamp = (value, full = false) => new Intl.DateTimeFormat("en-US", {
-  timeZone: "America/New_York", month: "short", day: "numeric",
-  ...(full ? {hour: "numeric", minute: "2-digit", timeZoneName: "short"} : {})
+const state = {
+  actor: "", me: null, member: null, roster: [], directory: [], health: null,
+  generation: 0, request: 0, sourceRequest: 0, busy: false, polling: false,
+  view: "conversation", sheet: "", reviewed: null, draft: null, data: {}, signatures: {}
+};
+const titles = {conversation: "Conversation", records: "Health records", memory: "What STAR remembers", family: "Family & access"};
+const relationships = {self: "Your own record", parent_guardian: "Parent or guardian", authorized_caregiver: "Authorized caregiver"};
+const types = {ehr: "Clinical record", patient: "Reported in conversation", environment: "Simulated regional observation", wearable: "Synthetic device observation", mock_provider: "Simulated scheduling desk"};
+const paths = {messages: "messages", insights: "insights", tasks: "tasks", confirmations: "sources?source_type=mock_provider", records: "sources", memory: "memory", runs: "agent/runs", timeline: "timeline"};
+const newId = () => globalThis.crypto?.randomUUID?.() || "msg-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+const name = () => state.member?.display_name || "";
+const self = () => Boolean(state.member && state.member.id === state.actor);
+const mayAct = () => state.member?.permissions?.includes("act") === true;
+const taskPath = (t, suffix) => profilePath("tasks/" + encodeURIComponent(t.id) + "/" + suffix);
+const profilePath = path => "/v1/profiles/" + encodeURIComponent(state.member.id) + "/" + path;
+const dateLabel = (value, time = false) => new Intl.DateTimeFormat("en-US", {
+  timeZone: state.directory.find(p => p.id === state.member?.id)?.timezone || "America/New_York",
+  month: "short", day: "numeric", ...(time ? {hour: "numeric", minute: "2-digit", timeZoneName: "short"} : {year: "numeric"})
 }).format(new Date(value));
-const pretty = value => value.replaceAll("_", " ");
-const node = (tag, text, cls) => {
+const dueLabel = date => new Intl.DateTimeFormat("en-US", {month: "short", day: "numeric", timeZone: "UTC"}).format(new Date(date + "T12:00:00Z"));
+const initials = value => value.split(/\s+/).map(word => word[0]).slice(0, 2).join("");
+function node(tag, text, cls) {
   const n = document.createElement(tag);
   if (text !== undefined) n.textContent = text;
   if (cls) n.className = cls;
   return n;
-};
-const empty = text => node("p", text, "empty");
-const button = (label, handler, cls) => {
-  const b = node("button", label, cls);
+}
+const p = text => node("p", text);
+const meta = text => node("p", text, "meta");
+const avatar = text => node("span", initials(text), "avatar");
+function button(text, click, cls = "text") {
+  const b = node("button", text, cls);
   b.type = "button";
-  b.onclick = handler;
+  b.onclick = click;
   return b;
-};
-const label = (text, warm = false) => node("span", text, "label" + (warm ? " warm" : ""));
-const para = text => node("p", text);
-const small = text => node("div", text, "small");
-const details = (title, ...content) => {
+}
+function details(label, ...children) {
   const d = node("details");
-  d.append(node("summary", title), ...content);
+  d.append(node("summary", label), ...children);
   return d;
-};
-const humanState = s => ({PROPOSED: "Proposed", REQUESTED: "Request sent", RESOLVED: "Arrangement resolved", DISMISSED: "Dismissed"}[s] || s);
-
+}
+function actions(...children) {
+  const row = node("div", undefined, "actions");
+  row.append(...children);
+  return row;
+}
+function saved(key, value) {
+  try {
+    if (value === undefined) return sessionStorage.getItem("star." + key);
+    sessionStorage.setItem("star." + key, value);
+  } catch { /* Storage is optional for a single visit. */ }
+}
 async function api(path, body) {
   const headers = state.actor ? {"X-Acting-User": state.actor} : {};
-  const res = await fetch(path, body === undefined ? {cache: "no-store", headers} : {
+  const res = await fetch(path, body === undefined ? {headers, cache: "no-store"} : {
     method: "POST", headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify(body)
   });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new Error(typeof data.detail === "string" ? data.detail : data.detail?.summary || "Request failed (" + res.status + ")");
+  if (res.ok) return res.json();
+  const result = await res.json().catch(() => ({}));
+  const message = typeof result.detail === "string" ? result.detail : result.detail?.summary;
+  throw Object.assign(new Error(message || "The service could not complete this request."), {status: res.status});
+}
+function notice(text = "", error = false) {
+  const id = el("sheet").open ? "sheet-notice" : "notice";
+  el(id).textContent = text;
+  el(id).classList.toggle("error", error);
+}
+function syncInputs() {
+  el("message").disabled = !state.member || state.busy;
+  el("send").disabled = !state.member || state.busy || !el("message").value.trim();
+  el("family-button").disabled = !state.me || state.busy;
+  document.querySelectorAll("[data-mutation]").forEach(b => { b.disabled = state.busy; });
+}
+function retryLine(text, retry) {
+  const row = node("div", undefined, "row");
+  row.append(p(text), button("Try again", retry));
+  return row;
+}
+function closeSheets() {
+  for (const id of ["source", "sheet"]) if (el(id).open) el(id).close();
+  state.sheet = "";
+  state.reviewed = null;
+  state.sourceRequest++;
+  for (const id of ["source-body", "sheet-body", "sheet-notice", "source-person", "sheet-person", "source-title", "sheet-title"]) el(id).replaceChildren();
+}
+function clearPatient() {
+  state.generation++;
+  state.member = null;
+  state.data = {};
+  state.signatures = {};
+  state.draft = null;
+  closeSheets();
+  el("thread").replaceChildren();
+  el("secondary").replaceChildren();
+  el("notice").replaceChildren();
+  el("message").value = "";
+  el("message").placeholder = "Message STAR…";
+  el("composer-label").textContent = "Message STAR";
+  el("initials").textContent = "·";
+  el("patient-name").textContent = "Choose a person";
+  el("relationship").textContent = "Viewing";
+  el("title").textContent = "Conversation";
+  el("actor-caption").textContent = "";
+  syncInputs();
+}
+function accessLost() {
+  clearPatient();
+  state.me = null;
+  state.roster = [];
+  el("notice").replaceChildren(retryLine("Access changed. Check your family access to continue.", () => loadActor(state.actor)));
+  syncInputs();
+}
+function showSheet(kind, title, ...children) {
+  state.sheet = kind;
+  state.reviewed = null;
+  el("sheet-title").textContent = title;
+  el("sheet-person").textContent = name();
+  el("sheet-body").replaceChildren(...children);
+  el("sheet-notice").replaceChildren();
+  if (!el("sheet").open) el("sheet").showModal();
+}
+el("sheet").addEventListener("close", () => {
+  if (!el("sheet").open) { state.sheet = ""; state.reviewed = null; }
+});
+document.querySelectorAll("dialog .close").forEach(b => { b.onclick = () => b.closest("dialog").close(); });
+
+async function source(id) {
+  const g = state.generation, seq = ++state.sourceRequest;
+  el("source-person").textContent = name();
+  el("source-title").textContent = "Source record";
+  el("source-body").textContent = "Loading record…";
+  if (!el("source").open) el("source").showModal();
+  try {
+    const s = await api(profilePath("sources/" + encodeURIComponent(id)));
+    if (g !== state.generation || seq !== state.sourceRequest || !el("source").open) return;
+    el("source-title").textContent = s.source_name;
+    const body = el("source-body");
+    body.replaceChildren(meta(dateLabel(s.occurred_at, true) + " · " + (types[s.source_type] || "Source record")), node("blockquote", s.payload.text));
+    for (const plan of s.payload.care_plan_items || []) body.append(p("Arrange by " + dueLabel(plan.due_date)));
+    if (s.payload.appointment_at) body.append(p("Appointment: " + dateLabel(s.payload.appointment_at, true)));
+    body.append(details("Record details", meta("Imported " + dateLabel(s.ingested_at, true)), node("pre", JSON.stringify({id: s.id, payload: s.payload}, null, 2))));
+  } catch (e) {
+    if (g !== state.generation || seq !== state.sourceRequest) return;
+    if ([401,403].includes(e.status)) return accessLost();
+    el("source-body").replaceChildren(retryLine("This record could not be loaded.", () => source(id)));
   }
-  return res.json();
 }
+const sourceLink = (id, label = "Read source") => button(label, () => source(id));
 
-function notify(text, error = false) {
-  const n = el("notice");
-  n.textContent = text;
-  n.hidden = !text;
-  n.classList.toggle("error", error);
+function familyList() {
+  const list = node("div");
+  for (const m of state.roster) {
+    const row = node("div", undefined, "row member");
+    const identity = node("div", undefined, "identity");
+    identity.append(node("strong", m.display_name), node("small", m.access === "allowed" ? (relationships[m.relationship] || "Family member") + (m.relationship === "self" ? "" : m.permissions.includes("act") ? " · Can coordinate care" : " · View only") : "Restricted access"));
+    row.append(avatar(m.display_name), identity);
+    if (m.id === state.member?.id) row.append(meta("Viewing"));
+    else if (m.access === "allowed") {
+      const b = button("View", () => selectMember(m));
+      b.setAttribute("aria-label", "View " + m.display_name);
+      b.disabled = state.busy;
+      row.append(b);
+    }
+    list.append(row);
+  }
+  return list;
 }
-
-function lockInputs() {
-  document.querySelectorAll("main button, main select, main textarea").forEach(control => {
-    control.disabled = state.busy;
+function showFamily() {
+  showSheet("family", "Your family", meta("Using STAR as " + state.me.display_name), familyList());
+  el("sheet-person").textContent = "";
+}
+el("family-button").onclick = showFamily;
+function go(view, focus = true) {
+  closeSheets();
+  state.view = view;
+  state.signatures.secondary = null;
+  el("conversation").hidden = view !== "conversation";
+  el("secondary").hidden = view === "conversation";
+  el("chat-form").hidden = view !== "conversation";
+  el("title").textContent = view === "conversation" && state.member ? (self() ? "Your conversation" : "About " + name()) : titles[view];
+  document.querySelectorAll("#navigation button").forEach(b => {
+    if (b.dataset.view === view) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
   });
+  if (state.member) render();
+  el("scroll").scrollTop = 0;
+  if (focus) el("title").focus({preventScroll: true});
+}
+document.querySelectorAll("[data-view]").forEach(b => { b.onclick = () => go(b.dataset.view); });
+el("menu-button").onclick = () => {
+  const nav = node("nav");
+  for (const [key, title] of Object.entries(titles)) nav.append(button(title, () => go(key), ""));
+  nav.append(button("Presenter tools", presenter, ""));
+  showSheet("menu", "Menu", nav);
+};
+function selectMember(member) {
+  if (state.busy || !state.me || member.access !== "allowed") return;
+  clearPatient();
+  state.member = member;
+  saved("patient." + state.actor, member.id);
+  el("patient-name").textContent = name();
+  el("initials").textContent = initials(name());
+  el("relationship").textContent = self() ? "Viewing yourself" : state.me.display_name.split(" ")[0] + " · " + relationships[member.relationship];
+  el("actor-caption").textContent = "Using STAR as " + state.me.display_name;
+  el("message").placeholder = self() ? "Tell STAR what’s on your mind…" : "Message STAR about " + member.display_name.split(" ")[0] + "…";
+  el("composer-label").textContent = "Message STAR about " + name();
+  go("conversation", false);
+  syncInputs();
+  refresh();
+}
+async function loadActor(id) {
+  clearPatient();
+  state.me = null;
+  state.roster = [];
+  state.actor = id;
+  syncInputs();
+  const g = state.generation;
+  try {
+    const view = await api("/v1/household");
+    if (g !== state.generation) return;
+    state.me = view.acting_user;
+    state.roster = view.profiles;
+    saved("actor", id);
+    const allowed = view.profiles.filter(m => m.access === "allowed");
+    const previous = saved("patient." + id);
+    const next = allowed.find(m => m.id === (previous || id));
+    if (next) selectMember(next);
+    else { syncInputs(); showFamily(); }
+  } catch {
+    if (g === state.generation) el("notice").replaceChildren(retryLine("Couldn't load family access.", () => start()));
+  }
 }
 
-async function action(job) {
-  if (state.busy) return;
-  const generation = state.generation;
+function evidence(insight) {
+  const list = node("div");
+  const extra = [];
+  for (const ref of insight.evidence) {
+    const row = node("div", undefined, "row");
+    const role = {clinician_instruction: "Clinician instruction", patient_report: "Patient report", possible_context: "Possible context"}[ref.role] || "Source";
+    row.append(meta(role + " · " + dateLabel(ref.occurred_at)), node("blockquote", ref.excerpt), sourceLink(ref.id, ref.source_name));
+    if (ref.role === "possible_context") extra.push(row);
+    else list.append(row);
+  }
+  if (extra.length) list.append(details("Other context (" + extra.length + ")", ...extra));
+  list.append(meta(insight.uncertainty));
+  return list;
+}
+function reviewTask(task, insight) {
+  const approval = button("Approve simulated request", () => transition(task, "approve"), "primary");
+  approval.dataset.mutation = "approve";
+  const cancel = button("Cancel", () => el("sheet").close());
+  showSheet("review", "Review appointment request",
+    meta("To the simulated scheduling desk"), node("blockquote", task.draft),
+    p("Only this draft will be shared with the simulated scheduling desk."),
+    details("Why STAR brought this up", evidence(insight)), actions(approval, cancel),
+    button("Dismiss suggestion", () => transition(task, "dismiss")));
+  state.reviewed = task;
+}
+async function transition(task, operation) {
+  if (state.busy || state.reviewed !== task || !mayAct()) return;
+  await mutate(async () => {
+    const body = {client_action_id: operation + "-" + task.id};
+    if (operation === "approve") body.expected_revision = task.revision;
+    await api(profilePath("tasks/" + encodeURIComponent(task.id) + "/" + operation), body);
+    closeSheets();
+  }, "Recording your decision…");
+}
+function appointmentOptions(task, insight, found) {
+  const parts = [meta("Simulated availability")];
+  if (found.provider.status === "found") parts.push(node("h3", found.provider.name), p(found.provider.practice));
+  const insurance = [p(found.coverage.plan_name || "No insurance card on file")];
+  if (found.coverage.member_ref_masked) insurance.push(meta("Member " + found.coverage.member_ref_masked));
+  insurance.push(p("Simulated eligibility: " + found.eligibility.status),
+    p("Simulated network status: " + (found.network?.status || "unknown").replaceAll("_", " ")));
+  parts.push(details("Insurance checks", ...insurance));
+  if (found.status !== "available") {
+    const reasons = {no_provider: "No primary care provider is on record.", provider_unavailable: "The scheduling desk is unavailable.", none_available: "No appointments are open before the arrange-by date."};
+    parts.push(p(reasons[found.status] || "Availability is unknown."), button("Check again", () => findTimes(task, insight)));
+  }
+  const slots = found.options.map(option => {
+    const row = node("div", undefined, "row member");
+    const info = node("div", undefined, "identity");
+    info.append(node("strong", option.label));
+    if (option.matches_preference) info.append(meta("Matches the remembered preference"));
+    row.append(info);
+    if (mayAct()) row.append(button("Choose", () => mutate(async () => {
+      const prepared = await api(taskPath(task, "request"), {slot_id: option.slot_id});
+      reviewTask(prepared.task, insight);
+    }, "Preparing the request…")));
+    return row;
+  });
+  parts.push(...slots.slice(0, 3));
+  if (slots.length > 3) parts.push(details("More times", ...slots.slice(3)));
+  showSheet("options", "Appointment times", ...parts);
+}
+function findTimes(task, insight) {
+  return mutate(async () => {
+    const found = await api(taskPath(task, "coordinate"), {});
+    appointmentOptions(task, insight, found);
+  }, "Checking appointment availability…");
+}
+function visitSummary(task) {
+  return mutate(async () => {
+    const summary = await api(taskPath(task, "visit-summary"));
+    const rows = summary.items.map(item => {
+      const row = node("article", undefined, "row");
+      row.append(meta(item.section), p(item.text), sourceLink(item.source_id, item.source_name || "Read source"));
+      return row;
+    });
+    const content = [meta(summary.appointment || summary.patient), ...rows.slice(0, 3)];
+    if (rows.length > 3) content.push(details("More from the record", ...rows.slice(3)));
+    showSheet("summary", "Visit summary", ...content, meta(summary.disclaimer));
+  }, "Loading visit summary…");
+}
+function renderUpdate(task, insight, confirmation, message) {
+  const row = node("article", undefined, "turn update");
+  row.append(node("div", "STAR · Care update", "byline"));
+  if (task?.state === "RESOLVED" || confirmation) {
+    row.append(node("h3", "Appointment arranged"));
+    row.append(p(confirmation ? name() + " · " + dateLabel(confirmation.payload.appointment_at, true) : "The scheduling desk confirmed the request. Appointment details are unavailable."));
+    const provider = task?.actions.find(a => a.event_type === "REQUESTED")?.payload?.shared?.provider;
+    if (provider) row.append(p(provider));
+    row.append(meta("Simulated confirmation. Attendance is unknown."));
+    if (task) row.append(button("Visit summary", () => visitSummary(task)));
+    const sid = confirmation?.id || task.resolution_event_id;
+    if (sid) row.append(sourceLink(sid, "Read confirmation"));
+  } else if (task?.state === "REQUESTED") {
+    row.append(node("h3", "Waiting for confirmation"), p(message?.content || "A simulated appointment request was recorded for " + name() + "."));
+  } else if (task?.state === "DISMISSED") {
+    row.append(p("Follow-up suggestion dismissed."));
+  } else if (!task || !insight?.evidence_current || !task.evidence_current || task.state !== "PROPOSED") {
+    row.append(p("This follow-up needs a fresh review before a request can be approved."));
+  } else {
+    row.append(node("h3", insight.title), p(message?.content || insight.summary));
+    const links = actions();
+    const needsChoice = task.requires_slot && task.request_status !== "prepared";
+    if (needsChoice) links.append(button("Find appointment times", () => findTimes(task, insight), "primary"));
+    else if (mayAct()) links.append(button("Review request", () => reviewTask(task, insight), "primary"));
+    if (task.requires_slot && !needsChoice && mayAct()) links.append(button("Change time", () => findTimes(task, insight)));
+    if (!mayAct()) row.append(meta("You can view this request. Approval requires permission to act."));
+    links.append(button("Why this appeared", () => showSheet("evidence", "Why this appeared", evidence(insight))));
+    row.append(links);
+  }
+  if (insight && task?.state !== "PROPOSED") row.append(details("Original suggestion", p(insight.summary), evidence(insight)));
+  return row;
+}
+function renderMessage(m) {
+  const isUser = m.role === "user";
+  const author = state.roster.find(person => person.id === m.result?.acting_user)?.display_name;
+  const row = node("article", undefined, "turn " + (isUser ? "user" : "assistant"));
+  row.append(node("div", isUser ? (author || (m.processing_status === "seeded" ? name() : "Saved message")) : "STAR", "byline"), p(m.content));
+  if (m.processing_status === "pending" || m.processing_status === "failed") {
+    row.append(meta("Your message was saved. A reply is unavailable."));
+    const origin = state.data.records?.find(record => record.id === m.source_id);
+    const ownMessage = origin && (self() ? origin.source_name === "Patient conversation" : origin.source_name === "Caregiver conversation (" + state.me.display_name + ")");
+    if (ownMessage) row.append(button("Retry reply", () => send(m.content, m.client_id)));
+  }
+  if (!isUser) for (const [index, id] of (m.result?.evidence_ids || []).entries()) row.append(sourceLink(id, "Read source " + (index + 1)));
+  return row;
+}
+function changed(key, values) {
+  const signature = JSON.stringify(values);
+  if (state.signatures[key] === signature) return false;
+  state.signatures[key] = signature;
+  return true;
+}
+function unavailable(key, title) {
+  return state.data[key] === undefined ? meta("Loading " + title + "…") : retryLine("Couldn't load " + title + ".", () => refresh());
+}
+function renderThread() {
+  const {messages, insights, tasks, confirmations, records} = state.data;
+  if (!changed("thread", [messages, insights, tasks, confirmations, records?.map(r => r.id)])) return;
+  const entries = [], nodes = [];
+  const attached = new Set(), represented = new Set();
+  if (!messages) nodes.push(unavailable("messages", "the conversation"));
+  if (!insights || !tasks) nodes.push(unavailable(!insights ? "insights" : "tasks", "care updates"));
+  if (confirmations === null) nodes.push(unavailable("confirmations", "appointment details"));
+  for (const m of messages || []) {
+    const task = tasks?.find(t => t.id === m.result?.task_id);
+    const status = m.processing_status;
+    const activeTurn = task && ((status === "proactive" && ["PROPOSED","DISMISSED"].includes(task.state)) ||
+      (status === "status" && (m.result.state === task.state || (m.result.state === "CONFIRMED" && task.state === "RESOLVED"))));
+    let entry;
+    if (activeTurn && insights) {
+      const i = insights.find(item => item.task_id === task.id);
+      const confirmed = confirmations?.find(s => s.id === task.resolution_event_id);
+      if (confirmed) attached.add(confirmed.id);
+      represented.add(task.id);
+      entry = renderUpdate(task, i, confirmed, m);
+    } else if (m.role === "assistant" && m.result?.coordination?.task_id) {
+      const found = m.result.coordination;
+      const t = tasks?.find(item => item.id === found.task_id);
+      const i = insights?.find(item => item.task_id === found.task_id);
+      entry = node("article", undefined, "turn assistant");
+      entry.append(meta("STAR"), p(found.provider.name ? found.provider.name + " · " + found.provider.practice : m.content));
+      if (t?.state === "PROPOSED" && t.evidence_current && i?.evidence_current)
+        entry.append(button("See appointment times", () => appointmentOptions(t, i, found), "primary"));
+      entry.append(details("Scheduling reply", p(m.content)));
+    } else entry = renderMessage(m);
+    entries.push({at: m.created_at, entry});
+  }
+  // Older stores and bounded message windows may omit the original notification.
+  if (insights && tasks) for (const task of tasks.filter(t => !represented.has(t.id))) {
+    const i = insights.find(item => item.task_id === task.id);
+    const confirmed = confirmations?.find(s => s.id === task.resolution_event_id);
+    if (confirmed) attached.add(confirmed.id);
+    entries.push({at: task.updated_at, entry: renderUpdate(task, i, confirmed)});
+  }
+  for (const s of confirmations || []) if (!attached.has(s.id)) entries.push({at: s.occurred_at, entry: renderUpdate(null, null, s)});
+  entries.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  let day;
+  for (const {at, entry} of entries) {
+    const next = dateLabel(at);
+    if (day !== next) nodes.push(node("div", next, "date"));
+    nodes.push(entry);
+    day = next;
+  }
+  if (!entries.length && messages && insights && tasks && confirmations) nodes.push(p(self() ? "What would you like to talk about?" : "Ask STAR about " + name() + "’s records."));
+  const scroll = el("scroll");
+  const atEnd = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 75;
+  el("thread").replaceChildren(...nodes);
+  if (atEnd && state.view === "conversation") scroll.scrollTop = scroll.scrollHeight;
+}
+function renderSecondary() {
+  const view = state.view;
+  if (view === "family") {
+    if (changed("secondary", [view, state.roster])) el("secondary").replaceChildren(meta("Using STAR as " + state.me.display_name), familyList());
+    return;
+  }
+  if (view === "conversation") return;
+  const data = state.data[view];
+  if (!changed("secondary", [view, data, view === "memory" && state.data.records?.map(r => r.id)])) return;
+  if (!data) { el("secondary").replaceChildren(unavailable(view, titles[view].toLowerCase())); return; }
+  const nodes = [];
+  for (const item of data) {
+    const row = node("article", undefined, "row");
+    if (view === "records") {
+      row.append(meta(dateLabel(item.occurred_at) + " · " + (types[item.source_type] || "Source")), node("h3", item.source_name), p(item.payload.text), sourceLink(item.id));
+    } else {
+      const origin = state.data.records?.find(source => source.id === item.source_id);
+      const attribution = origin?.source_name.startsWith("Caregiver conversation (") ? origin.source_name : types[item.source_type];
+      row.append(meta(dateLabel(item.observed_at) + " · " + (attribution || "Record") + (item.supersedes_id ? " · Corrected" : "")), p(item.content), sourceLink(item.source_id));
+      if (self() && item.source_type === "patient") row.append(button("Correct in conversation", () => {
+        go("conversation"); fill("Actually, I meant ");
+      }));
+    }
+    nodes.push(row);
+  }
+  el("secondary").replaceChildren(...(nodes.length ? nodes : [p(view === "memory" ? "No information has been remembered for this person yet." : "No records have been received for this person yet.")]));
+}
+function render() {
+  renderThread();
+  renderSecondary();
+  if (state.sheet === "review" && state.reviewed) {
+    const previous = state.reviewed;
+    const t = state.data.tasks?.find(x => x.id === previous.id);
+    const i = state.data.insights?.find(x => x.task_id === previous.id);
+    if (!t || !i?.evidence_current || !t.evidence_current || t.state !== "PROPOSED" || t.revision !== previous.revision) {
+      showSheet("changed", "Request needs review", p("The draft or its evidence changed or could not be verified. Return to the conversation to review the current request."), button("Return to conversation", () => go("conversation")));
+    }
+  }
+}
+async function refresh() {
+  if (!state.member) return;
+  const g = state.generation, seq = ++state.request;
+  const keys = Object.keys(paths).filter(k => !["runs","timeline"].includes(k) || state.sheet === "presenter");
+  const read = async (key, path) => {
+    let result;
+    try { result = await api(path); }
+    catch (e) {
+      if (g !== state.generation || seq !== state.request) return;
+      if ([401,403].includes(e.status)) { accessLost(); return; }
+      result = null;
+    }
+    if (g !== state.generation || seq !== state.request) return;
+    state.data[key] = result;
+  };
+  // Keep the patient's reads independent from the optional presenter diagnostics.
+  const patient = keys.filter(k => !["runs","timeline"].includes(k));
+  const diagnostic = keys.filter(k => !patient.includes(k));
+  const side = Promise.all(diagnostic.map(k => read(k, profilePath(paths[k]))));
+  await Promise.all(patient.map(k => read(k, profilePath(paths[k]))));
+  if (g !== state.generation || seq !== state.request) return;
+  render();
+  await side;
+  if (g === state.generation && seq === state.request && state.sheet === "presenter") renderDiagnostics();
+}
+function fill(text) {
+  el("message").value = text;
+  el("message").dispatchEvent(new Event("input"));
+  el("message").focus();
+}
+async function mutate(job, progress) {
+  if (state.busy || !state.member) return;
+  const g = state.generation;
   state.busy = true;
-  lockInputs();
-  // Keep the profile fixed while a mutation is in flight.
-  el("profile").disabled = el("actor").disabled = true;
-  notify("Working…");
+  syncInputs();
+  notice(progress);
   try {
     const result = await job();
-    if (generation === state.generation) notify(result);
+    if (g === state.generation) notice(result || "");
   } catch (e) {
-    if (generation === state.generation) notify(e.message, true);
-  } finally {
-    if (generation === state.generation) {
-      await refresh().catch(e => notify(e.message, true));
-      state.busy = false;
-      lockInputs();
-      el("profile").disabled = el("actor").disabled = false;
-    }
-  }
-}
-
-function sourceChip(id, title = "View source") {
-  return button(title, () => showSource(id), "chip");
-}
-
-async function showSource(id) {
-  const g = state.generation;
-  const seq = ++state.sourceRequest;
-  try {
-    const s = await api("/v1/profiles/" + state.profile + "/sources/" + encodeURIComponent(id));
-    if (g !== state.generation || seq !== state.sourceRequest) return;
-    const heading = node("h2", s.source_name);
-    heading.id = "dialog-title";
-    const d = details("Original event payload", node("pre", JSON.stringify(s.payload, null, 2)));
-    el("source-detail").replaceChildren(heading, small(stamp(s.occurred_at, true) + " · " + pretty(s.event_type)),
-      para(s.payload.text), small("Source ID · " + s.id), small("Imported · " + stamp(s.ingested_at, true)), d);
-    if (!el("source-dialog").open) el("source-dialog").showModal();
-  } catch (e) { if (g === state.generation) notify(e.message, true); }
-}
-
-function renderRecords(sources) {
-  el("record-count").textContent = sources.length;
-  return sources.length ? sources.map(s => {
-    const c = node("article", undefined, "item");
-    c.append(small(stamp(s.occurred_at) + " · " + pretty(s.event_type)), node("h3", s.source_name),
-      para(s.payload.text));
-    for (const p of s.payload.care_plan_items || []) c.append(label("Follow-up due " + p.due_date, true));
-    const link = node("div");
-    link.append(sourceChip(s.id));
-    c.append(link);
-    return c;
-  }) : [empty("No clinical records in this profile.")];
-}
-
-function renderTimeline(data) {
-  const items = data.filter(i => i.entry_type !== "memory");
-  if (!items.length) return [empty("No recorded events.")];
-  return items.slice(0, 8).map(i => {
-    const c = node("article", undefined, "item timeline-item");
-    c.append(small(stamp(i.at, true)), node("h3", i.entry_type === "action" ? pretty(i.event_type.toLowerCase()) : i.source_name));
-    if (i.entry_type === "source") c.append(sourceChip(i.id, pretty(i.event_type)));
-    else c.append(small(i.actor));
-    return c;
-  });
-}
-
-function renderMessages(data) {
-  if (!data.length) return [empty("Start a conversation for this profile.")];
-  return data.map(m => {
-    const c = node("article", undefined, "message " + m.role);
-    const author = m.role === "user" ? (state.names[m.result?.acting_user] || state.name) : "Care companion";
-    c.append(small(author + " · " + stamp(m.created_at)),
-      node("p", m.content, "bubble"));
-    if (m.processing_status === "failed" || m.processing_status === "pending") {
-      c.append(small("Message saved · processing " + m.processing_status), button("Retry processing",
-        () => action(async () => { await postChat(m.content, m.client_id); return "Message processed."; }), "chip"));
-    }
-    if (m.role === "assistant") {
-      for (const id of m.result?.evidence_ids || []) c.append(sourceChip(id));
-    }
-    return c;
-  });
-}
-
-function renderMemory(data) {
-  el("memory-count").textContent = data.length;
-  return data.length ? data.map(f => {
-    const c = node("article", undefined, "item");
-    c.append(label(f.source_type === "patient" ? "Patient reported" : "Clinical record"),
-      small(stamp(f.observed_at) + " · " + pretty(f.category) + (f.supersedes_id ? " · Corrected" : "")),
-      para(f.content), sourceChip(f.source_id));
-    return c;
-  }) : [empty("No active memories.")];
-}
-
-function renderInsights(data) {
-  el("inbox-count").textContent = data.length;
-  return data.length ? data.map(i => {
-    const c = node("article", undefined, "item");
-    c.append(label("Agent inference"), small("Reviewed " + stamp(i.created_at, true)));
-    if (i.task_state === "PROPOSED" && i.evidence_current) {
-      c.append(node("h3", i.title), para(i.summary), small(i.uncertainty), para("Proposed action · " + i.proposed_action));
+    if (g !== state.generation) return;
+    if ([401,403].includes(e.status)) { accessLost(); return; }
+    if (e.status === 409 && state.sheet === "review") {
+      showSheet("changed", "Review the updated request", p("The request changed. Return to the conversation and open the latest draft."), button("Return to conversation", () => go("conversation")));
     } else {
-      const title = i.task_state === "PROPOSED" ? "Patient report corrected" : humanState(i.task_state);
-      c.append(node("h3", title), details("Original review", para(i.summary), small(i.uncertainty)));
+      notice(e.status === 503 && progress === "Waiting for STAR…" ? "Your message was saved. Retry the reply when the service is available." : e.message === "Failed to fetch" ? "Connection interrupted. Check the saved result and try again." : e.message, true);
     }
-    const refs = details("Supporting evidence (" + i.evidence.length + ")");
-    for (const e of i.evidence) {
-      const row = node("div");
-      row.append(sourceChip(e.id, e.source_name), small(pretty(e.role)));
-      refs.append(row);
-    }
-    c.append(refs);
-    return c;
-  }) : [empty("No insights yet. The next review checks this profile’s records and reports.")];
-}
-
-function renderTasks(data) {
-  el("task-count").textContent = data.length;
-  return data.length ? data.map(t => {
-    const c = node("article", undefined, "item task");
-    c.append(label(humanState(t.state), t.state === "PROPOSED"), node("h3", t.title),
-      small("Due " + t.due_date), details("Simulated request draft", para(t.draft)));
-    const row = node("div", undefined, "stack-actions");
-    if (t.state === "PROPOSED" && !t.evidence_current) c.append(para("A supporting report was corrected. Review the new evidence before approval."));
-    for (const [route, title] of [["approve", "Approve simulated request"], ["dismiss", "Dismiss"]]) {
-      const choosing = t.requires_slot && !t.request_status;
-      if (t.state === "PROPOSED" && (route === "dismiss" || (t.evidence_current && !choosing))) row.append(button(title, () => action(async () => {
-        const consent = {client_action_id: route + "-" + t.id};
-        if (route === "approve") consent.expected_revision = t.revision;
-        await api("/v1/profiles/" + state.profile + "/tasks/" + t.id + "/" + route, consent);
-        return route === "approve" ? "Approved. A simulated request was recorded." : "Task dismissed.";
-      }), route === "approve" ? "primary" : ""));
-    }
-    const found = (state.options || {})[t.id];
-    if (t.state === "PROPOSED" && t.requires_slot && !t.request_status) c.append(para("Choose an appointment option to prepare the request before approval."));
-    if (t.state === "PROPOSED" && t.requires_slot) {
-      row.append(button("Find appointment options", () => action(async () => {
-        const r = await api("/v1/profiles/" + state.profile + "/tasks/" + t.id + "/coordinate", {});
-        state.options = {...state.options, [t.id]: r};
-        return r.options.length ? "Found " + r.options.length + " simulated options." : "No appointment options are available.";
-      })));
-      if (found) {
-        const p = found.provider, cov = found.coverage;
-        c.append(para(p.status === "found" ? p.name + ", " + p.practice : "No primary care provider on record"),
-          small(cov.status === "on_file" ? cov.plan_name + " · member " + cov.member_ref_masked + " · simulated eligibility " +
-            found.eligibility.status + " · " + pretty((found.network || {}).status || "unknown") : "No insurance information on file"));
-        for (const o of found.options) row.append(button((o.matches_preference ? "★ " : "") + o.label, () => action(async () => {
-          await api("/v1/profiles/" + state.profile + "/tasks/" + t.id + "/request", {slot_id: o.slot_id});
-          return "Request prepared. Review the draft before approving.";
-        })));
-      }
-    }
-    if (t.action_type === "arrange_followup" && t.resolution_event_id) row.append(button("Visit summary", () => action(async () => {
-      const v = await api("/v1/profiles/" + state.profile + "/tasks/" + t.id + "/visit-summary");
-      const heading = node("h2", "Visit summary · " + (v.appointment || v.patient));
-      heading.id = "dialog-title";
-      el("source-detail").replaceChildren(heading, ...v.items.map(i => para(i.section + ": " + i.text)), small(v.disclaimer));
-      if (!el("source-dialog").open) el("source-dialog").showModal();
-      return "Visit summary prepared from available records.";
-    })));
-    if (t.state === "REQUESTED" && state.demo) row.append(button("Simulate provider confirmation", () => action(async () => {
-      await api("/v1/demo/confirm", {profile_id: state.profile, task_id: t.id, client_action_id: "confirm-" + t.id});
-      return "Appointment arrangement resolved.";
-    }), "primary"));
-    if (t.resolution_event_id) c.append(para("Appointment confirmed by the simulated provider. Attendance is unknown."),
-      sourceChip(t.resolution_event_id, "Confirmation record"));
-    if (t.actions.length) c.append(details("Action history", ...t.actions.map(a => para(pretty(a.event_type.toLowerCase()) + " · " + a.actor))));
-    c.append(row);
-    return c;
-  }) : [empty("No care actions have been proposed.")];
-}
-
-function renderRuns(data) {
-  return data.length ? data.slice(0, 8).map(r => {
-    const d = details(pretty(r.trigger_type) + " · " + pretty(r.status),
-      para(r.summary), small("Initiator · " + r.initiator + " | " + r.model_mode.toUpperCase() + " | " + r.latency_ms + " ms"),
-      small("Review time · " + stamp(r.context_time, true)),
-      small("Wall time · " + stamp(r.started_at, true)), small("Sources reviewed · " + r.retrieved_source_ids.join(", ")),
-      small("Tasks written · " + (r.task_ids.join(", ") || "none")));
-    d.className = "row-detail";
-    return d;
-  }) : [empty("No reviews recorded for this profile.")];
-}
-
-async function refresh() {
-  const g = state.generation;
-  const seq = ++state.request;
-  const base = "/v1/profiles/" + state.profile + "/";
-  const [records, timeline, messages, memory, insights, tasks, runs, system] = await Promise.all([
-    ...["sources?source_type=ehr", "timeline", "messages", "memory", "insights", "tasks", "agent/runs"].map(p => api(base+p)),
-    api(state.demo ? "/v1/demo/state" : "/health")
-  ]);
-  if (g !== state.generation || seq !== state.request) return;
-  for (const [id, items, render] of [
-    ["records",records,renderRecords], ["timeline",timeline,renderTimeline], ["messages",messages,renderMessages],
-    ["memory",memory,renderMemory], ["insights",insights,renderInsights], ["tasks",tasks,renderTasks], ["runs",runs,renderRuns]
-  ]) {
-    const signature = JSON.stringify(id === "tasks" ? [items, state.options] : items);
-    if (state.previous[id] === signature) continue;
-    el(id).replaceChildren(...render(items));
-    state.previous[id] = signature;
-    if (id === "messages") el(id).scrollTop = el(id).scrollHeight;
+  } finally {
+    if (g === state.generation) await refresh();
+    state.busy = false;
+    syncInputs();
   }
-  el("clock").textContent = stamp(system.clock || new Date(), true);
-  el("clock-label").textContent = state.demo ? "Demo clock" : "Local review clock";
-  el("controls").hidden = !state.demo;
-  el("controls-link").hidden = !state.demo;
-  el("model").textContent = system.llm_mode === "mock" ? "MOCK · scripted model adapter" : "LIVE · " + (!system.configured ? "configuration missing" : system.llm_mode === "chatgpt" ? "using ChatGPT plan" : "configured model");
-  el("worker").textContent = system.worker_error ? "Worker error · " + system.worker_error : system.worker_running ? "Worker running" : "Worker stopped";
-  if (state.demo) el("variant-name").textContent = "Dataset · " + pretty(system.variant);
-  lockInputs();
 }
-
-async function changeProfile() {
-  state.generation++;
-  state.previous = {};
-  state.draft = null;
-  state.profile = el("profile").value;
-  state.name = el("profile").selectedOptions[0].textContent;
-  el("heading").textContent = state.name.split(" ")[0] + "’s care workspace";
-  el("message").value = "";
-  sections.forEach(id => el(id).replaceChildren());
-  counts.forEach(id => el(id).textContent = "");
-  if (el("source-dialog").open) el("source-dialog").close();
-  el("source-detail").replaceChildren();
-  notify("");
-  try { await refresh(); } catch (e) { notify(e.message, true); }
+function send(text, id) {
+  return mutate(async () => {
+    await api(profilePath("chat"), {message: text, client_message_id: id});
+    if (state.draft?.id === id) { state.draft = null; fill(""); }
+    el("scroll").scrollTop = el("scroll").scrollHeight;
+  }, "Waiting for STAR…");
 }
-
-async function changeActor() {
-  state.actor = el("actor").value;
-  const view = await api("/v1/household");
-  const me = view.acting_user;
-  state.names = Object.fromEntries(view.profiles.map(p => [p.id, p.display_name]));
-  const allowed = view.profiles.filter(p => p.access === "allowed");
-  const restricted = view.profiles.filter(p => p.access === "restricted");
-  el("profile").replaceChildren(...view.profiles.map(p => {
-    const o = new Option(p.display_name + (p.access === "restricted" ? " · restricted" : p.relationship === "self" ? " · you" : ""), p.id);
-    o.disabled = p.access === "restricted";
-    return o;
-  }));
-  el("profile").value = me.id;
-  const chip = (p, cls) => node("span", p.display_name.split(" ")[0] + (p.relationship && p.relationship !== "self" ? " (" + pretty(p.relationship) + ")" : ""), "access-chip " + cls);
-  el("access").replaceChildren(
-    node("span", "Acting as " + me.display_name + " · " + pretty(me.role).replace(/\b\w/g, c => c.toUpperCase()), "access-role"),
-    node("span", "AI may access:", "access-title"), ...allowed.map(p => chip(p, "allowed")),
-    ...(restricted.length ? [node("span", "Restricted:", "access-title"), ...restricted.map(p => chip(p, "restricted"))] : []));
-  el("access").title = me.role_description;
-  await changeProfile();
-}
-
-const newId = () => crypto.randomUUID ? crypto.randomUUID() : "msg-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10);
-const postChat = (message, id) => api("/v1/profiles/" + state.profile + "/chat", {message, client_message_id: id});
-el("profile").onchange = changeProfile;
-el("actor").onchange = () => changeActor().catch(e => notify(e.message, true));
-el("close-source").onclick = () => el("source-dialog").close();
-el("example").onclick = () => {
-  el("message").value = "Work's been fine, but I woke up coughing twice this week.";
-  el("message").focus();
+el("message").oninput = () => {
+  const input = el("message");
+  input.style.height = "auto";
+  input.style.height = Math.min(input.scrollHeight, 110) + "px";
+  syncInputs();
+};
+el("message").onkeydown = e => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !matchMedia("(pointer: coarse)").matches) {
+    e.preventDefault(); el("chat-form").requestSubmit();
+  }
 };
 el("chat-form").onsubmit = e => {
   e.preventDefault();
   const text = el("message").value.trim();
-  if (!text) return;
+  if (!text || state.busy || !state.member) return;
   const id = state.draft?.text === text ? state.draft.id : newId();
   state.draft = {text, id};
-  action(async () => {
-    const reply = await postChat(text, id);
-    state.draft = null;
-    el("message").value = "";
-    return ["safety_routed", "access_refused", "profile_redirect"].includes(reply.extraction_status) ? reply.reply : "Message saved.";
-  });
-};
-el("advance").onclick = () => action(async () => {
-  const r = await api("/v1/demo/advance", {});
-  if (r.runs.some(run => run.status === "failed")) throw new Error("Demo clock advanced, but a scheduled review failed. Retry Advance or Run review.");
-  if (r.runs.some(run => run.status === "accepted")) return "Demo clock advanced to next morning. New care insight proposed.";
-  return r.runs.length ? "Demo clock advanced to next morning. No new care action needed." : "Demo clock is already at next morning. No reviews due.";
-});
-el("review").onclick = () => action(async () => {
-  const r = await api("/v1/profiles/" + state.profile + "/agent/review", {reason: "console"});
-  return "Manual review · " + pretty(r.status) + ". " + r.summary;
-});
-el("inject").onclick = () => action(async () => {
-  const r = await api("/v1/demo/environment/" + state.profile, {});
-  return r.created ? "Simulated environment event imported." : "This environment event is already recorded.";
-});
-el("reset-form").onsubmit = e => {
-  e.preventDefault();
-  action(async () => {
-    await api("/v1/demo/reset", {variant: el("variant").value});
-    state.draft = null;
-    el("message").value = "";
-    return "Synthetic dataset reset.";
-  });
+  send(text, id);
 };
 
-async function start() {
-  const [health, profiles] = await Promise.all([api("/health"), api("/v1/identities")]);
-  state.demo = health.demo_mode;
-  for (const p of profiles) el("actor").add(new Option(p.display_name, p.id));
-  el("profile").disabled = el("actor").disabled = false;
-  await changeActor();
-  setInterval(() => {
-    if (state.busy || state.polling || document.hidden) return;
-    const generation = state.generation;
-    state.polling = true;
-    refresh().catch(e => {
-      if (generation === state.generation) notify(e.message, true);
-    }).finally(() => { state.polling = false; });
-  }, 2500);
+function control(label, job) {
+  const b = button(label, () => mutate(job, "Updating the demo…"));
+  b.dataset.mutation = "demo";
+  return b;
 }
-start().catch(e => notify(e.message, true));
+function renderDiagnostics() {
+  const area = el("diagnostics");
+  if (!area) return;
+  const {runs, tasks, timeline, system} = state.data;
+  if (!changed("diagnostics", [runs, tasks, timeline, system])) return;
+  const nodes = [];
+  if (system) nodes.push(meta((system.clock ? dateLabel(system.clock, true) + " · " : "") + (system.worker_error ? "Worker error: " + system.worker_error : system.worker_running ? "Worker running" : "Worker stopped") + (system.variant ? " · " + system.variant : "")));
+  else nodes.push(unavailable("system", "system status"));
+  for (const t of tasks || []) {
+    if (t.state === "REQUESTED" && state.health.demo_mode && mayAct()) nodes.push(control("Simulate provider confirmation", async () => {
+      await api("/v1/demo/confirm", {profile_id: state.member.id, task_id: t.id, client_action_id: "confirm-" + t.id});
+      go("conversation"); return "Simulated confirmation received.";
+    }));
+    nodes.push(button("Scheduling activity", () => mutate(async () => {
+      const record = await api(taskPath(t, "request"));
+      showSheet("tools", "Scheduling activity", ...(record.tool_calls.length ? record.tool_calls.map(call =>
+        details(call.tool.replaceAll("_", " "), node("pre", JSON.stringify(call.result, null, 2)))) : [meta("No scheduling tools have run for this request.")]));
+    }, "Loading scheduling activity…")));
+    if (t.actions.length) nodes.push(details("Request history", ...t.actions.map(a => meta(a.event_type.toLowerCase() + " · " + a.actor))));
+  }
+  if (!runs) nodes.push(unavailable("runs", "review activity"));
+  else nodes.push(details("Review activity (" + runs.length + ")", ...runs.map(r => details(r.trigger_type + " · " + r.status, p(r.summary), node("pre", JSON.stringify(r, null, 2))))));
+  if (timeline) nodes.push(details("Event history", ...timeline.filter(i => i.entry_type !== "memory").map(i =>
+    i.entry_type === "source" ? sourceLink(i.id, dateLabel(i.at) + " · " + i.source_name) : meta(dateLabel(i.at) + " · " + i.event_type))));
+  area.replaceChildren(...nodes);
+  syncInputs();
+}
+async function systemStatus() {
+  const g = state.generation;
+  let result;
+  try { result = await api(state.health.demo_mode ? "/v1/demo/state" : "/health"); } catch { result = null; }
+  if (g !== state.generation) return;
+  state.data.system = result;
+  if (state.sheet === "presenter") renderDiagnostics();
+}
+function presenter() {
+  if (!state.me || !state.member) { notice("Choose an available family member first."); return; }
+  const actor = node("select");
+  actor.id = "actor";
+  for (const m of state.directory) actor.add(new Option(m.display_name, m.id));
+  actor.value = state.actor;
+  actor.onchange = () => { if (!state.busy) loadActor(actor.value); };
+  actor.dataset.mutation = "actor";
+  const label = node("label", "Demo identity"); label.htmlFor = "actor";
+  const controls = node("div");
+  if (state.health.demo_mode) {
+    const variant = node("select");
+    variant.id = "variant";
+    for (const [id, text] of Object.entries({main:"Main dataset", no_care_plan:"No care plan", no_pollen:"No pollen", followup_confirmed:"Already confirmed"})) variant.add(new Option(text, id));
+    const variantLabel = node("label", "Dataset for reset"); variantLabel.htmlFor = "variant";
+    controls.append(
+      actions(button("Use demo message", () => { go("conversation"); fill("Work's been fine, but I woke up coughing twice this week."); }),
+        control("Advance to next morning", async () => {
+          const r = await api("/v1/demo/advance", {});
+          if (r.runs.some(run => run.status === "failed")) throw Error("The clock advanced but a review failed. Retry the advance or run a review.");
+          go("conversation"); return "Demo clock advanced.";
+        })),
+      actions(control("Sync new records", async () => {
+        const result = await api("/v1/demo/sync", {});
+        return result.created.length ? "New records received." : "No new records available.";
+      }), control("Run review", async () => {
+        const r = await api(profilePath("agent/review"), {reason: "presenter"});
+        return r.summary;
+      }), control("Inject environment event", async () => {
+        const r = await api("/v1/demo/environment/" + encodeURIComponent(state.member.id), {});
+        return r.created ? "Synthetic observation added." : "This observation is already recorded.";
+      })),
+      details("Reset fictional data", variantLabel, variant, control("Reset all fictional profiles", async () => {
+        await api("/v1/demo/reset", {variant: variant.value});
+        state.draft = null; fill(""); go("conversation"); return "Fictional profiles reset.";
+      })));
+  }
+  const area = node("div"); area.id = "diagnostics";
+  const docs = node("a", "API documentation"); docs.href = "/docs";
+  showSheet("presenter", "Presenter tools", meta(el("disclosure").textContent), label, actor, controls, area, docs);
+  state.signatures.diagnostics = null;
+  renderDiagnostics();
+  systemStatus();
+  refresh();
+}
+el("presenter-button").onclick = presenter;
+async function start() {
+  const g = state.generation;
+  try {
+    const [health, directory] = await Promise.all([api("/health"), api("/v1/identities")]);
+    if (g !== state.generation) return;
+    state.health = health;
+    state.directory = directory;
+    const mode = health.llm_mode === "mock" ? "Scripted AI" : (health.llm_mode === "chatgpt" ? "ChatGPT plan" : "Live AI") + (health.configured ? "" : " · setup needed");
+    el("disclosure").textContent = "Fictional demo · " + mode;
+    const previous = saved("actor");
+    const actor = directory.find(m => m.id === previous) || directory[0];
+    if (!actor) throw Error("No demo identity available");
+    await loadActor(actor.id);
+  } catch {
+    if (g === state.generation) el("notice").replaceChildren(retryLine("Couldn't connect to your household.", start));
+  }
+}
+setInterval(async () => {
+  if (!state.member || state.busy || state.polling || document.hidden) return;
+  state.polling = true;
+  try {
+    await refresh();
+    if (state.sheet === "presenter") await systemStatus();
+  } finally { state.polling = false; }
+}, 2500);
+start();
