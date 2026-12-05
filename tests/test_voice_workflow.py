@@ -197,6 +197,18 @@ def test_unfinished_call_times_out_to_follow_up(c, api):
     assert after["state"] == "REQUESTED" and after["voice"]["reasons"] == ["poll_timeout"]
 
 
+def test_changed_time_already_booked_goes_to_follow_up(c, api):
+    task = prepared(c)
+    approve(c, task).raise_for_status()
+    api.finish({**APPROVED, "appointment_date": "2026-04-20", "appointment_time": "08:30"})
+    waiting = tick(c)
+    c.post("/v1/demo/slots/slot_rv_3/unavailable", headers=EMILY).raise_for_status()
+    body = {"client_action_id": "renew", "proposed_at": waiting["voice"]["proposed_at"]}
+    after = c.post(f"{B}/tasks/{task['id']}/voice/approve", headers=EMILY, json=body).json()
+    assert after["state"] == "REQUESTED" and after["voice"]["state"] == "follow_up" and not saved(c)
+    assert c.get(f"{B}/tasks/{task['id']}/request", headers=EMILY).json()["request"]["slot_id"] == "slot_rv_2"
+
+
 def test_stage_phase_and_call_evidence_follow_the_actual_call(c, api):
     task = prepared(c)
     assert task["stage"] == "ready_for_approval"

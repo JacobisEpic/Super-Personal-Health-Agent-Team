@@ -247,11 +247,19 @@ def decide(db, pid, tid, actor, client_id, proposed_at=None):
                        "may still be holding that time, so someone needs to follow up with them.")
         return task_detail(db, pid, tid)
     request = one(db, "SELECT * FROM requests WHERE profile_id=? AND task_id=?", (pid, tid))
-    match = next((s["id"] for s in rows(db, "SELECT * FROM slots WHERE provider_id=? AND status='open'", (request["provider_id"],))
-                  if datetime.fromisoformat(s["starts_at"]) == proposed_at), None)
+    same_time = [s for s in rows(db, "SELECT * FROM slots WHERE provider_id=?", (request["provider_id"],))
+                 if datetime.fromisoformat(s["starts_at"]) == proposed_at]
+    if any(s["status"] != "open" and s["id"] != request["slot_id"] for s in same_time):
+        follow_up(db, pid, tid, ["time_already_booked"], text=f"{label(call['proposed_at'])} is already booked in the calendar")
+        return task_detail(db, pid, tid)
+    match = same_time[0]["id"] if same_time else None
+    db.execute("SAVEPOINT voice_reapprove")
     db.execute("UPDATE slots SET status='open' WHERE id=? AND status='held'", (request["slot_id"],))
     db.execute("UPDATE requests SET slot_id=?,starts_at=?,shared=?,updated_at=? WHERE task_id=?",
                (match, call["proposed_at"], encode({**request["shared"], "appointment": label(call["proposed_at"])}), now(db), tid))
     if not confirm(db, pid, task, call, call["proposed_at"], call["outcome"] or {}):
-        raise HTTPException(409, "The new time could not be recorded. Someone needs to follow up with the office.")
+        # Keep the original request and hand off, rather than leaving a time that can never be approved.
+        db.execute("ROLLBACK TO voice_reapprove")
+        follow_up(db, pid, tid, ["confirmation_rejected"], text="The new time could not be recorded")
+    db.execute("RELEASE voice_reapprove")
     return task_detail(db, pid, tid)

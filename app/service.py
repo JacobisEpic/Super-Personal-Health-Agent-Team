@@ -339,7 +339,9 @@ class Service:
             return {"clock": when, "injected_event_ids": injected, "runs": self.tick("demo_clock")}
 
     def transition(self, pid, tid, action, client_id, expected_revision=None, actor=None, transport="simulated"):
-        with self.lock(pid), connect(self.path) as db:
+        # A phone approval holds every profile's lock while it dials, so no other approval can take the shared slot.
+        lock = self.lock(pid)
+        with (self.household() if transport == "voice" else lock), connect(self.path) as db:
             return act(db, pid, tid, action, client_id, expected_revision, actor or pid, self.voice, transport)
 
     def voice_decision(self, pid, tid, actor, client_id, proposed_at=None):
