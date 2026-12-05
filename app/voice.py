@@ -4,11 +4,13 @@ Places one ElevenLabs native-Twilio outbound call to a server-configured, consen
 conversation until post-call analysis exists, and validates the agent's data collection into a typed outcome.
 It writes no care-task state; callers decide what a validated outcome means.
 """
+import fcntl
 import json
 import os
 import re
 import socket
 import threading
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from http.client import HTTPException as HTTPTransportError
@@ -471,6 +473,17 @@ class CallLedger:
         self.path = Path(path)
         self._lock = threading.Lock()
 
+    @contextmanager
+    def _locked(self):
+        """Serialize threads and processes (the smoke test and demo page share the file)."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._lock, open(self.path.with_suffix(".lock"), "a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+
     def _read(self):
         try:
             return json.loads(self.path.read_text())
@@ -484,11 +497,11 @@ class CallLedger:
         tmp.replace(self.path)
 
     def get(self, key):
-        with self._lock:
+        with self._locked():
             return self._read().get(key)
 
     def reserve(self, key):
-        with self._lock:
+        with self._locked():
             data = self._read()
             if key in data:
                 raise VoiceDuplicate(f"A call was already initiated for {key} (state: {data[key]['state']})")
@@ -496,14 +509,14 @@ class CallLedger:
             self._write(data)
 
     def update(self, key, **fields):
-        with self._lock:
+        with self._locked():
             data = self._read()
             data[key] = {**data.get(key, {}), **fields, "at": datetime.now().astimezone().isoformat()}
             self._write(data)
 
     def release(self, key):
         """Only for failures proven to have placed no call."""
-        with self._lock:
+        with self._locked():
             data = self._read()
             data.pop(key, None)
             self._write(data)

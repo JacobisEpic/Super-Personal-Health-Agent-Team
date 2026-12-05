@@ -303,6 +303,26 @@ def test_ambiguous_failure_keeps_reservation_definite_failure_frees_it(tmp_path)
     assert ledger.get("task_3") is None
 
 
+def test_separate_ledger_instances_reserve_a_key_once(tmp_path):
+    import threading
+    path, wins, barrier = tmp_path / "calls.json", [], threading.Barrier(8)
+
+    def race():
+        ledger = CallLedger(path)  # own threading lock, like a second process
+        barrier.wait()
+        try:
+            ledger.reserve("demo")
+            wins.append(1)
+        except VoiceDuplicate:
+            pass
+    threads = [threading.Thread(target=race) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert wins == [1]
+
+
 # Development-only browser page
 
 def demo_app(tmp_path, *responses, **env):
