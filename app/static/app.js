@@ -185,13 +185,41 @@ function renderTasks(data) {
     const row = node("div", undefined, "stack-actions");
     if (t.state === "PROPOSED" && !t.evidence_current) c.append(para("A supporting report was corrected. Review the new evidence before approval."));
     for (const [route, title] of [["approve", "Approve simulated request"], ["dismiss", "Dismiss"]]) {
-      if (t.state === "PROPOSED" && (route === "dismiss" || t.evidence_current)) row.append(button(title, () => action(async () => {
+      const choosing = t.requires_slot && !t.request_status;
+      if (t.state === "PROPOSED" && (route === "dismiss" || (t.evidence_current && !choosing))) row.append(button(title, () => action(async () => {
         const consent = {client_action_id: route + "-" + t.id};
         if (route === "approve") consent.expected_revision = t.revision;
         await api("/v1/profiles/" + state.profile + "/tasks/" + t.id + "/" + route, consent);
         return route === "approve" ? "Approved. A simulated request was recorded." : "Task dismissed.";
       }), route === "approve" ? "primary" : ""));
     }
+    const found = (state.options || {})[t.id];
+    if (t.state === "PROPOSED" && t.requires_slot && !t.request_status) c.append(para("Choose an appointment option to prepare the request before approval."));
+    if (t.state === "PROPOSED" && t.requires_slot) {
+      row.append(button("Find appointment options", () => action(async () => {
+        const r = await api("/v1/profiles/" + state.profile + "/tasks/" + t.id + "/coordinate", {});
+        state.options = {...state.options, [t.id]: r};
+        return r.options.length ? "Found " + r.options.length + " simulated options." : "No appointment options are available.";
+      })));
+      if (found) {
+        const p = found.provider, cov = found.coverage;
+        c.append(para(p.status === "found" ? p.name + ", " + p.practice : "No primary care provider on record"),
+          small(cov.status === "on_file" ? cov.plan_name + " · member " + cov.member_ref_masked + " · simulated eligibility " +
+            found.eligibility.status + " · " + pretty((found.network || {}).status || "unknown") : "No insurance information on file"));
+        for (const o of found.options) row.append(button((o.matches_preference ? "★ " : "") + o.label, () => action(async () => {
+          await api("/v1/profiles/" + state.profile + "/tasks/" + t.id + "/request", {slot_id: o.slot_id});
+          return "Request prepared. Review the draft before approving.";
+        })));
+      }
+    }
+    if (t.action_type === "arrange_followup" && t.resolution_event_id) row.append(button("Visit summary", () => action(async () => {
+      const v = await api("/v1/profiles/" + state.profile + "/tasks/" + t.id + "/visit-summary");
+      const heading = node("h2", "Visit summary · " + (v.appointment || v.patient));
+      heading.id = "dialog-title";
+      el("source-detail").replaceChildren(heading, ...v.items.map(i => para(i.section + ": " + i.text)), small(v.disclaimer));
+      if (!el("source-dialog").open) el("source-dialog").showModal();
+      return "Visit summary prepared from available records.";
+    })));
     if (t.state === "REQUESTED" && state.demo) row.append(button("Simulate provider confirmation", () => action(async () => {
       await api("/v1/demo/confirm", {profile_id: state.profile, task_id: t.id, client_action_id: "confirm-" + t.id});
       return "Appointment arrangement resolved.";
@@ -229,7 +257,7 @@ async function refresh() {
     ["records",records,renderRecords], ["timeline",timeline,renderTimeline], ["messages",messages,renderMessages],
     ["memory",memory,renderMemory], ["insights",insights,renderInsights], ["tasks",tasks,renderTasks], ["runs",runs,renderRuns]
   ]) {
-    const signature = JSON.stringify(items);
+    const signature = JSON.stringify(id === "tasks" ? [items, state.options] : items);
     if (state.previous[id] === signature) continue;
     el(id).replaceChildren(...render(items));
     state.previous[id] = signature;
@@ -330,7 +358,7 @@ el("reset-form").onsubmit = e => {
 };
 
 async function start() {
-  const [health, profiles] = await Promise.all([api("/health"), api("/v1/profiles")]);
+  const [health, profiles] = await Promise.all([api("/health"), api("/v1/identities")]);
   state.demo = health.demo_mode;
   for (const p of profiles) el("actor").add(new Option(p.display_name, p.id));
   el("profile").disabled = el("actor").disabled = false;

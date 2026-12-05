@@ -39,7 +39,7 @@ def test_adapter_validates_grounded_extractive_answer(tmp_path, monkeypatch, liv
     raw = {"reply":"recall","reply_evidence_ids":["rec_a_allergy"],"facts":[],
            "quotations":[{"source_id":"rec_a_allergy","excerpt":excerpt}]}
     sent = transport(monkeypatch, iter([json.dumps(raw), '{"candidates":[]}']))
-    with TestClient(create_app(tmp_path/"demo.db", live, demo=True)) as c:
+    with TestClient(create_app(tmp_path/"demo.db", live, demo=True, auth="legacy")) as c:
         result = c.post("/v1/profiles/sarah/chat",json={"message":"What allergy was documented?","client_message_id":"1"})
         assert excerpt in result.json()["reply"]
         assert c.post("/v1/profiles/sarah/agent/review").json()["status"] == "no_op"
@@ -53,7 +53,7 @@ def test_adapter_validates_grounded_extractive_answer(tmp_path, monkeypatch, liv
                 "quotations":[{"source_id":"rec_a_allergy","excerpt":"Invented diagnosis."}]})])
 def test_adapter_errors_keep_raw_message_and_never_fallback(tmp_path, monkeypatch, live, failure):
     transport(monkeypatch, iter([failure]))
-    with TestClient(create_app(tmp_path/"demo.db", live, demo=True)) as c:
+    with TestClient(create_app(tmp_path/"demo.db", live, demo=True, auth="legacy")) as c:
         response = c.post("/v1/profiles/sarah/chat",json={"message":"What is in my file?","client_message_id":"1"})
         assert response.status_code == 503
         assert c.get("/v1/profiles/sarah/messages").json()[-1]["processing_status"] == "failed"
