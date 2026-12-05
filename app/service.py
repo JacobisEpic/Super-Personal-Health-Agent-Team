@@ -17,7 +17,7 @@ from .fixtures import fixture, morning_environment, seed, upstream_due
 from .model import ModelFailure, correction
 from .store import (MORNING, PROFILES, add_memory, calendar_offset, connect, encode, initialize, insert_event, now,
                     one, plan_id, profile, scoped, shift, uid, utc, utcnow)
-from .voice_transport import decide, evidence as voice_evidence
+from .voice_transport import call_request, decide, evidence as voice_evidence
 from .workflow import VOICE_SOURCE, EvidenceError, act, apply_confirmation, propose, task_detail
 
 URGENT = re.compile(r"\b(can(?:not|'t|’t) breathe|struggling to breathe|gasping for (?:air|breath)|"
@@ -333,6 +333,18 @@ class Service:
             display_time = f"{appointment_dt.strftime('%B')} {appointment_dt.day} at {appointment_dt.strftime('%I:%M %p %Z').lstrip('0')}"
             text = f"Simulated appointment confirmed for {display_time}."
             request = one(db, "SELECT * FROM requests WHERE profile_id=? AND task_id=? AND status='submitted'", (pid, tid))
+            if request and not request["starts_at"]:
+                # Constraints were approved: the simulated desk books its first opening inside them.
+                limits = call_request(db, pid, request)
+                slot = next((s for s in db.execute("SELECT id,starts_at FROM slots WHERE provider_id=? AND status='open' ORDER BY starts_at",
+                                                   (request["provider_id"],))
+                             if datetime.fromisoformat(s["starts_at"]) > datetime.fromisoformat(when)
+                             and not limits.violations(datetime.fromisoformat(s["starts_at"]))), None)
+                if not slot:
+                    raise HTTPException(409, "The simulated desk has no opening inside the approved constraints.")
+                db.execute("UPDATE requests SET slot_id=?,starts_at=?,shared=? WHERE task_id=?", (
+                    slot["id"], slot["starts_at"], encode({**request["shared"], "appointment": label(slot["starts_at"])}), tid))
+                request = one(db, "SELECT * FROM requests WHERE profile_id=? AND task_id=?", (pid, tid))
             if request:
                 appointment = request["starts_at"]
                 text = f'Simulated confirmation: {request["shared"]["provider"]} confirmed {request["shared"]["patient"]} for {label(appointment)}.'

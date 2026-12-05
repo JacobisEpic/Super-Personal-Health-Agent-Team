@@ -3,7 +3,7 @@
 Each tool takes a patient the caller already authorized, validates its inputs, records its result in `tool_calls`
 and returns plain data. Eligibility and network checks are separate simulated results; nothing is a real integration.
 """
-from datetime import datetime
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
@@ -29,6 +29,9 @@ COVERAGE = {
 SLOTS = [("slot_rv_1", "prov_rivera", "2026-04-16T15:30:00-04:00"), ("slot_rv_2", "prov_rivera", "2026-04-17T09:00:00-04:00"),
          ("slot_rv_3", "prov_rivera", "2026-04-20T08:30:00-04:00"), ("slot_rv_4", "prov_rivera", "2026-04-22T13:00:00-04:00"),
          ("slot_ch_1", "prov_chen", "2026-04-15T10:30:00-04:00"), ("slot_ch_2", "prov_chen", "2026-04-15T16:00:00-04:00")]
+# A structured stand-in for a connected calendar: weekly commitments (weekday 0 is Monday). Nothing is queried live,
+# and only the busy times, never the titles, are shared outside the household.
+CALENDAR = {"david": [{"title": "Community garden volunteer shift", "weekday": 3, "start": "08:00", "end": "12:00"}]}
 READ_TOOLS = ("get_primary_care_provider", "get_insurance_coverage", "check_eligibility", "check_network",
               "get_scheduling_preferences", "find_appointments")
 
@@ -115,6 +118,40 @@ def find_appointments(db, pid, provider_id, due_date, preferences):
     return {"status": "available" if options else "none_available", "options": options}
 
 
+def span(start, end):
+    a, b = datetime.fromisoformat(start).astimezone(ZONE), datetime.fromisoformat(end).astimezone(ZONE)
+    return f"{a:%A}, {a:%B} {a.day} from {a:%I:%M %p} to {b:%I:%M %p}".replace(" 0", " ")
+
+
+def get_calendar_conflicts(db, pid, earliest, latest):
+    """Busy times between two dates from the synthetic calendar on file."""
+    if pid not in CALENDAR:
+        return {"status": "not_connected", "busy": [], "simulated": True}
+    busy, day = [], earliest
+    while day <= latest:
+        for entry in CALENDAR[pid]:
+            if day.weekday() == entry["weekday"]:
+                start, end = (datetime.combine(day, time.fromisoformat(entry[k]), ZONE).isoformat() for k in ("start", "end"))
+                busy.append({"title": entry["title"], "starts_at": start, "ends_at": end, "label": span(start, end)})
+        day += timedelta(days=1)
+    return {"status": "on_file", "busy": busy, "simulated": True}
+
+
+def scheduling_constraints(db, pid, task):
+    """The bounds a caregiver can authorize instead of one exact time: the provider on record, the clinical deadline,
+    weekday mornings, and the busy times on the calendar. Bookable days start after both the review clock and today."""
+    today = datetime.fromisoformat(now(db)).astimezone(ZONE).date()
+    if calendar_offset(db):
+        today = max(today, datetime.now(ZONE).date())
+    earliest, latest = today + timedelta(days=1), date.fromisoformat(task["due_date"])
+    calendar = get_calendar_conflicts(db, pid, earliest, latest)
+    return {"earliest_date": earliest.isoformat(), "latest_date": latest.isoformat(), "weekdays_only": True,
+            "earliest_time": "08:00", "latest_time": "12:00", "calendar": calendar["status"],
+            "busy": [{k: b[k] for k in ("starts_at", "ends_at", "label")} for b in calendar["busy"]],
+            "label": f"a weekday morning (8:00 AM to 12:00 PM) from {earliest:%A}, {earliest:%B} {earliest.day} "
+                     f"through {latest:%A}, {latest:%B} {latest.day}, {latest.year}"}, calendar
+
+
 def coordinate(db, pid, tid, actor):
     """Run the read-only tools in a fixed, bounded order and persist each result."""
     task = open_task(db, pid, tid)
@@ -129,37 +166,54 @@ def coordinate(db, pid, tid, actor):
     preferences = record(db, pid, tid, actor, "get_scheduling_preferences", {}, get_scheduling_preferences(db, pid))
     found = record(db, pid, tid, actor, "find_appointments", {**pid_arg, "due_date": task["due_date"]},
                    find_appointments(db, pid, provider["provider_id"], task["due_date"], preferences))
+    constraints, calendar = scheduling_constraints(db, pid, task)
+    record(db, pid, tid, actor, "get_calendar_conflicts", {k: constraints[k] for k in ("earliest_date", "latest_date")}, calendar)
+    plan = scoped(db, "plans", pid, task["plan_item_id"])
     return {"status": found["status"], "task_id": tid, "provider": provider, "coverage": coverage, "eligibility": eligibility,
-            "network": network, "preferences": preferences, "options": found["options"]}
+            "network": network, "preferences": preferences, "options": found["options"], "calendar": calendar,
+            "constraints": constraints, "follow_up": {"instruction": plan["instruction"], "due_date": task["due_date"]}}
 
 
-def prepare_request(db, pid, tid, actor, slot_id):
-    """Prepare the exact request the user will review. Changing the slot changes the task revision."""
+def prepare_request(db, pid, tid, actor, slot_id=None):
+    """With `slot_id` None the request authorizes any time inside the scheduling constraints instead of one exact time.
+    Prepare the exact request the user will review. Changing the slot changes the task revision."""
     task = open_task(db, pid, tid)
     if task["state"] != "PROPOSED":
         raise HTTPException(409, "A request can only be prepared for a proposed task")
     provider = get_primary_care_provider(db, pid)
-    slot = one(db, "SELECT * FROM slots WHERE id=?", (slot_id,))
-    if provider["status"] != "found" or not slot or slot["provider_id"] != provider["provider_id"]:
+    slot = one(db, "SELECT * FROM slots WHERE id=?", (slot_id,)) if slot_id else None
+    if provider["status"] != "found" or (slot_id and (not slot or slot["provider_id"] != provider["provider_id"])):
         raise HTTPException(422, "Choose an appointment option returned for this patient's provider")
-    if slot["status"] != "open" or datetime.fromisoformat(slot["starts_at"]).date().isoformat() > task["due_date"]:
+    if slot and (slot["status"] != "open" or datetime.fromisoformat(slot["starts_at"]).date().isoformat() > task["due_date"]):
         raise HTTPException(409, "That appointment time is no longer available. Check availability again.")
+    constraints = None if slot else scheduling_constraints(db, pid, task)[0]
+    if constraints and constraints["earliest_date"] > constraints["latest_date"]:
+        raise HTTPException(409, "The follow-up deadline has passed, so no time can be authorized. Choose an exact appointment instead.")
     coverage = get_insurance_coverage(db, pid)
     plan = scoped(db, "plans", pid, task["plan_item_id"])
     who = MEMBERS[actor]["display_name"] + ("" if actor == pid else f" ({relationship(actor, pid).replace('_', ' ')})")
     shared = {"patient": MEMBERS[pid]["display_name"], "provider": f'{provider["name"]}, {provider["practice"]}',
-              "appointment": label(slot["starts_at"]), "reason": plan["instruction"],
+              "appointment": label(slot["starts_at"]) if slot else constraints["label"], "reason": plan["instruction"],
+              "preferences": [p["content"] for p in get_scheduling_preferences(db, pid)],
               "insurance": f'{coverage["plan_name"]}, member {coverage["member_ref_masked"]}' if coverage["status"] == "on_file"
               else "Not provided (no insurance information on file)", "requested_by": who}
     draft = (f'Request a visit for {shared["patient"]} with {shared["provider"]} on {shared["appointment"]}. '
              f'Reason: {shared["reason"]} Insurance: {shared["insurance"]}. Requested by {shared["requested_by"]}.')
+    if constraints:
+        shared["constraints"] = constraints
+        busy = "; ".join(b["label"] for b in constraints["busy"])
+        draft = (f'Arrange a visit for {shared["patient"]} with {shared["provider"]} on {shared["appointment"]}'
+                 + (f', except when {shared["patient"]} is unavailable: {busy}' if busy else "")
+                 + f'. Reason: {shared["reason"]} Insurance: {shared["insurance"]}. Requested by {shared["requested_by"]}. '
+                 "A time outside these limits needs approval again before it is booked.")
     when = now(db)
     db.execute("""INSERT INTO requests VALUES (?,?,?,?,?,?,'prepared',?,?) ON CONFLICT(task_id) DO UPDATE SET
                   provider_id=excluded.provider_id, slot_id=excluded.slot_id, starts_at=excluded.starts_at,
                   shared=excluded.shared, status='prepared', updated_at=excluded.updated_at""",
-               (tid, pid, provider["provider_id"], slot_id, slot["starts_at"], encode(shared), when, when))
+               (tid, pid, provider["provider_id"], slot_id, slot and slot["starts_at"], encode(shared), when, when))
     db.execute("UPDATE tasks SET draft=?,updated_at=? WHERE profile_id=? AND id=?", (draft, when, pid, tid))
-    record(db, pid, tid, actor, "prepare_appointment_request", {"slot_id": slot_id}, {"status": "prepared", "shared": shared})
+    record(db, pid, tid, actor, "prepare_appointment_request", {"slot_id": slot_id} if slot else {"mode": "constraints"},
+           {"status": "prepared", "shared": shared})
     return shared
 
 
@@ -174,6 +228,8 @@ def submit_request(db, pid, tid, actor, dial=None):
         record(db, pid, tid, actor, "submit_appointment_request", {"slot_id": request["slot_id"]}, {"status": "provider_unavailable"})
         raise HTTPException(503, "The simulated provider is unavailable. Nothing was submitted; try again shortly.")
     slot = one(db, "SELECT status FROM slots WHERE id=?", (request["slot_id"],))
+    if request["shared"].get("constraints") and not request["starts_at"]:
+        slot = {"status": "open"}  # No single time is held: the office picks one inside the authorized constraints.
     if slot["status"] != "open":
         db.execute("UPDATE requests SET status='stale' WHERE task_id=?", (tid,))
         raise HTTPException(409, "That appointment time is no longer available. Choose another option and review again.")
@@ -197,5 +253,5 @@ def visit_summary(db, pid, tid):
         section = {"clinical": "Recent records", "episodic": "Reported observations"}.get(m["kind"], "Preferences and routines")
         items.append({"section": section, "text": m["content"], "source_id": m["source_id"], "source_name": m["source_name"]})
     return {"patient": MEMBERS[pid]["display_name"], "task_state": task["state"],
-            "appointment": label(request["starts_at"]) if request else None, "items": items,
+            "appointment": label(request["starts_at"]) if request and request["starts_at"] else None, "items": items,
             "disclaimer": "Prepared from available synthetic records for discussion with the clinician. Not a diagnosis or treatment plan."}

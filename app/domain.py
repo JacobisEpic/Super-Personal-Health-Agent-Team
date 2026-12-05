@@ -97,7 +97,15 @@ class Confirmation(Action):
 
 
 class SlotChoice(Model):
-    slot_id: Id
+    """One exact appointment (`slot_id`), or mode "constraints": any time inside the patient's scheduling constraints."""
+    slot_id: Id | None = None
+    mode: Literal["slot", "constraints"] = "slot"
+
+    @model_validator(mode="after")
+    def one_choice(self):
+        if (self.mode == "slot") != bool(self.slot_id):
+            raise ValueError("Send slot_id for an exact appointment, or mode=constraints without one")
+        return self
 
 
 class ProviderStatus(Model):

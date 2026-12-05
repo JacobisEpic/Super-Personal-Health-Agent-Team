@@ -240,7 +240,8 @@ def create_app(path=None, provider=None, demo=None, interval=None, auth=None, vo
 
     @app.post("/v1/profiles/{pid}/tasks/{tid}/request")
     def prepare(pid: str, actor: Actor, tid: str, body: SlotChoice):
-        """Prepare the exact request for review. Requires permission to act; approval is a separate step."""
+        """Prepare the request for review: one exact time, or the scheduling constraints. Requires permission to act;
+        approval is a separate step."""
         actor = who(actor, pid, ACT)
         with app.state.service.lock(pid), connect(path) as db:
             shared = prepare_request(db, pid, tid, actor, body.slot_id)

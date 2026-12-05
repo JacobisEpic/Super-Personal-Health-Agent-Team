@@ -108,8 +108,10 @@ def task_detail(db, pid, tid):
     task["revision"] = sha256(encode([task["draft"], task["evidence"]]).encode()).hexdigest()
     task["evidence_current"] = evidence_current(db, pid, task["evidence"])
     task["actions"] = rows(db, "SELECT * FROM actions WHERE profile_id=? AND task_id=? ORDER BY rowid", (pid, tid))
-    request = one(db, "SELECT status FROM requests WHERE profile_id=? AND task_id=?", (pid, tid))
+    request = one(db, "SELECT status,shared FROM requests WHERE profile_id=? AND task_id=?", (pid, tid))
     task["request_status"] = request["status"] if request else None
+    # What the caregiver is asked to authorize, or has authorized, STAR to use and share for this request.
+    task["authorized"] = request["shared"] if request else None
     task["coordinated"] = bool(one(db, "SELECT id FROM tool_calls WHERE profile_id=? AND task_id=? LIMIT 1", (pid, tid)))
     task["requires_slot"] = task["action_type"] == "arrange_followup" and pid in PCP
     call = one(db, "SELECT * FROM voice_calls WHERE profile_id=? AND task_id=?", (pid, tid))

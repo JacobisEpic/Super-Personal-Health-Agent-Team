@@ -21,13 +21,17 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 API_BASE = "https://api.elevenlabs.io"
 OUTBOUND_PATH = "/v1/convai/twilio/outbound-call"
 CONVERSATION_PATH = "/v1/convai/conversations/{}"
 DYNAMIC_VARIABLES = ("patient_name", "provider_name", "appointment_reason", "preferred_window",
-                     "caregiver_name", "current_date", "timezone", "scheduling_preferences")
+                     "caregiver_name", "current_date", "timezone", "scheduling_preferences", "scheduling_constraints",
+                     "calendar_conflicts", "follow_up_deadline")
+# A confirmed time that breaks only these was explicitly booked but is outside what was authorized.
+CONSTRAINT_REASONS = {"date_outside_authorized_range", "weekend_not_authorized", "time_outside_authorized_window",
+                      "calendar_conflict"}
 E164 = re.compile(r"^\+[1-9]\d{7,14}$")
 ZONE_ALIASES = {"est": "America/New_York", "edt": "America/New_York", "et": "America/New_York", "eastern": "America/New_York",
                 "cst": "America/Chicago", "cdt": "America/Chicago", "ct": "America/Chicago", "central": "America/Chicago",
@@ -37,6 +41,15 @@ ZONE_ALIASES = {"est": "America/New_York", "edt": "America/New_York", "et": "Ame
 CONFIRMS = re.compile(r"\b(confirm(ed|ing)?|booked|scheduled|all set|you're set|you are set|got (you|him|her|them) down|"
                       r"put (you|him|her|them) down|see (you|him|her|them)|reserved)\b", re.I)
 NEGATES = re.compile(r"\b(not|no|can't|cannot|couldn't|unable|won't|unfortunately)\b|n't\b", re.I)
+# A plain "yes" confirms only as the reply to an agent question that asks to book or confirm a specific day and time.
+AFFIRMS = re.compile(r"^\W*((uh|um|oh|ah)\W+)?(yes|yeah|yep|yup|correct|that's right|that is right|right|sure|absolutely|"
+                     r"certainly|it is|ok|okay)\b", re.I)
+ASKS_TO_BOOK = re.compile(r"\b(confirm(ed|ing)?|book(ed|ing)?)\b", re.I)
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+NAMES_DAY = re.compile(r"\b(" + "|".join(WEEKDAYS) + r"|january|february|march|april|may|june|july|august|september|october|"
+                       r"november|december|\d{1,2}(st|nd|rd|th))\b", re.I)
+NAMES_TIME = re.compile(r"\b\d{1,2}(:\d{2})?\s*[ap]\.?\s?m\b|\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
+                        r"(\s+(thirty|fifteen|forty[- ]five))?\s+(o'clock|[ap]\.?\s?m\b)|\bnoon\b", re.I)
 # A future-tense "confirm" in the same sentence ("I'll follow up with Dr. Morgan to confirm") is a promise, not a booking.
 DEFERS = re.compile(r"\b(call (you |him |her |them )?back|get back to (you|him|her|them)|let (you|him|her|them) know|"
                     r"tentative(ly)?|pencil(ed|led)? (you|him|her|them) in)\b|"
@@ -126,7 +139,7 @@ class AppointmentRequest(Strict):
     patient_name: str = Field(min_length=1, max_length=80)
     provider_name: str = Field(min_length=1, max_length=80)
     appointment_reason: str = Field(min_length=1, max_length=200)
-    preferred_window: str = Field(min_length=1, max_length=120)
+    preferred_window: str = Field(min_length=1, max_length=200)
     caregiver_name: str = Field(min_length=1, max_length=80)
     timezone: str = "America/New_York"
     current_date: date
@@ -135,6 +148,11 @@ class AppointmentRequest(Strict):
     weekdays_only: bool = True
     earliest_time: time = time(8, 0)
     latest_time: time = time(12, 0)
+    # Context the agent negotiates with. `busy` is also checked by the backend against whatever the call returns.
+    busy: tuple[tuple[AwareDatetime, AwareDatetime], ...] = ()
+    calendar_conflicts: str = Field(default="None on file", max_length=600)
+    remembered_preferences: str = Field(default="None on file", max_length=400)
+    scheduling_constraints: str = Field(default="", max_length=400)
 
     @model_validator(mode="after")
     def check_window(self):
@@ -150,8 +168,20 @@ class AppointmentRequest(Strict):
         return {"patient_name": self.patient_name, "provider_name": self.provider_name,
                 "appointment_reason": self.appointment_reason, "preferred_window": self.preferred_window,
                 "caregiver_name": self.caregiver_name, "current_date": f"{d:%B} {d.day}, {d.year}", "timezone": self.timezone,
-                # The configured STAR agent's prompt reads the preference under this name.
-                "scheduling_preferences": self.preferred_window}
+                "scheduling_preferences": self.remembered_preferences,
+                "scheduling_constraints": self.scheduling_constraints or
+                f"{self.preferred_window}, {self.earliest_date:%B} {self.earliest_date.day} through {self.latest_date:%B} "
+                f"{self.latest_date.day}, between {self.earliest_time:%I:%M %p} and {self.latest_time:%I:%M %p}",
+                "calendar_conflicts": self.calendar_conflicts,
+                "follow_up_deadline": f"{self.latest_date:%A}, {self.latest_date:%B} {self.latest_date.day}, {self.latest_date.year}"}
+
+    def violations(self, when):
+        """Why a confirmed time is outside what was authorized; empty when it is inside."""
+        local = when.astimezone(ZoneInfo(self.timezone))
+        return ([] if self.earliest_date <= local.date() <= self.latest_date else ["date_outside_authorized_range"]) + \
+            (["weekend_not_authorized"] if self.weekdays_only and local.weekday() >= 5 else []) + \
+            ([] if self.earliest_time <= local.time() <= self.latest_time else ["time_outside_authorized_window"]) + \
+            (["calendar_conflict"] if any(start <= when < end for start, end in self.busy) else [])
 
 
 def demo_request(today=None):
@@ -204,10 +234,15 @@ class AppointmentOutcome(Strict):
     call_duration_secs: float | None = None
 
     @property
-    def appointment_at(self):
-        if self.status != "confirmed":
+    def offered_at(self):
+        """The time the call returned, whether or not it was accepted as a confirmation."""
+        if not (self.appointment_date and self.appointment_time and self.appointment_timezone):
             return None
         return datetime.combine(self.appointment_date, self.appointment_time, ZoneInfo(self.appointment_timezone))
+
+    @property
+    def appointment_at(self):
+        return self.offered_at if self.status == "confirmed" else None
 
 
 def urllib_transport(method, url, headers, body, timeout):
@@ -452,12 +487,19 @@ def transcript_turns(conversation):
     return turns
 
 
+def asks_to_book_a_specific_time(turn):
+    return bool(turn and turn.role == "agent" and "?" in turn.message and ASKS_TO_BOOK.search(turn.message)
+                and NAMES_DAY.search(turn.message) and NAMES_TIME.search(turn.message))
+
+
 def confirmation_excerpt(turns):
-    """The receptionist (ElevenLabs role 'user') must explicitly confirm. Returns the supporting exchange or None."""
+    """The receptionist (ElevenLabs role 'user') must explicitly confirm: in their own words, or with a plain yes to the
+    agent's immediately preceding question asking to book or confirm a specific day and time. Returns the exchange."""
     for i in range(len(turns) - 1, -1, -1):
         turn = turns[i]
-        if turn.role == "user" and CONFIRMS.search(turn.message) and not NEGATES.search(turn.message) \
-                and not DEFERS.search(turn.message):
+        if turn.role != "user" or NEGATES.search(turn.message) or DEFERS.search(turn.message):
+            continue
+        if CONFIRMS.search(turn.message) or (AFFIRMS.search(turn.message) and i and asks_to_book_a_specific_time(turns[i - 1])):
             prior = next((t for t in reversed(turns[:i]) if t.role == "agent"), None)
             lines = ([f"STAR: {prior.message}"] if prior else []) + [f"Receptionist: {turn.message}"]
             return "\n".join(lines)[:600]
@@ -525,8 +567,8 @@ def evaluate(conversation, request, started, agent_id=None):
         reasons.append("provider_mismatch")
     if failure:
         reasons.append("contradictory_failure_reason")
-    if analysis.get("call_successful") == "failure":
-        reasons.append("analysis_marked_call_failed")
+    # `call_successful` is ElevenLabs' own verdict from the agent's evaluation criteria. It is kept on the outcome for
+    # diagnostics and is not a gate: the checks here decide.
     if day:
         if not request.earliest_date <= day <= request.latest_date:
             reasons.append("date_outside_authorized_range")
@@ -534,9 +576,13 @@ def evaluate(conversation, request, started, agent_id=None):
             reasons.append("weekend_not_authorized")
     if at and not request.earliest_time <= at <= request.latest_time:
         reasons.append("time_outside_authorized_window")
+    if day and at and zone and any(a <= datetime.combine(day, at, ZoneInfo(zone)) < b for a, b in request.busy):
+        reasons.append("calendar_conflict")
     excerpt = confirmation_excerpt(turns)
     if not excerpt:
         reasons.append("no_explicit_receptionist_confirmation")
+    elif day and (named := {w for w in WEEKDAYS if re.search(rf"\b{w}\b", excerpt, re.I)}) and WEEKDAYS[day.weekday()] not in named:
+        reasons.append("transcript_names_a_different_day")
     fields = dict(appointment_date=day, appointment_time=at, appointment_timezone=zone,
                   confirmation_reference=_text(data.get("confirmation_reference")), evidence_excerpt=excerpt)
     return AppointmentOutcome(status="review_required" if reasons else "confirmed", reasons=reasons, **fields, **base)
